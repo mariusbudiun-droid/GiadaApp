@@ -6,8 +6,10 @@
 
    Modello dati (nessun SQL nuovo, usa la tabella kin_events):
      kind 'sleep'    ts = inizio
-                     data { end_ts|null, type:'nap'|'night', place,
-                            pauses:[{s, e|null}, ...] }   // pause = è sveglio dentro il sonno
+                     data { end_ts|null, type:'nap'|'night',
+                            place,                          // dove dorme adesso (= ultimo di places)
+                            places:[{ts, place}, ...],      // spostamenti dentro lo stesso sonno
+                            pauses:[{s, e|null}, ...] }     // pause = è sveglio dentro il sonno
                      (formato vecchio: wakes:[ts|null,...], ancora letto: ogni voce = pausa breve)
      kind 'putdown'  ts = quando l'ho posato
                      data { sleep_id, after_min, place, result:null|'stayed'|'woke' }
@@ -191,8 +193,13 @@ function putdownResult(pd, now) {
   if (!s) return 'unknown';
   const end = sleepEndTs(s);
   now = now || Date.now();
-  if (end != null) return ((end - pd.ts) / MIN_MS) < PUTDOWN_STAY_MIN ? 'woke' : 'stayed';
-  return ((now - pd.ts) / MIN_MS) >= PUTDOWN_STAY_MIN ? 'stayed' : 'pending';
+  const winEnd = pd.ts + PUTDOWN_STAY_MIN * MIN_MS;
+  // si è svegliato (anche solo una pausa) entro 20 min dal posamento
+  if (sessionPauses(s).some(p => p.s >= pd.ts && p.s < winEnd)) return 'woke';
+  // ripreso in braccio/fascia entro 20 min = non è rimasto giù
+  if (sessionPlaces(s).some(x => x.ts > pd.ts && x.ts < winEnd && (x.place === 'arms' || x.place === 'carrier'))) return 'woke';
+  if (end != null) return end < winEnd ? 'woke' : 'stayed';
+  return now >= winEnd ? 'stayed' : 'pending';
 }
 
 /* ---------- CALCOLI ---------- */
@@ -354,6 +361,60 @@ function closedPauseMs(e) {
 
 function pctClamp(x) { return Math.max(0, Math.min(100, x)); }
 
+/* ---------- LUOGHI: dove dorme e gli spostamenti dentro lo stesso sonno ---------- */
+
+const DOWN_PLACES = ['crib', 'bed'];   // "giù" = posato nel suo spazio
+
+function sessionPlaces(e) {
+  const d = e.data || {};
+  if (Array.isArray(d.places) && d.places.length) {
+    return d.places
+      .map(p => ({ ts: Number(p.ts), place: SLEEP_PLACES[p.place] ? p.place : 'other' }))
+      .sort((a, b) => a.ts - b.ts);
+  }
+  return [{ ts: e.ts, place: SLEEP_PLACES[d.place] ? d.place : 'other' }];
+}
+function currentPlaceOf(e) {
+  const l = sessionPlaces(e);
+  return l[l.length - 1].place;
+}
+function ensurePlaces(e) {
+  if (Array.isArray(e.data.places) && e.data.places.length) return;
+  e.data = Object.assign({}, e.data, { places: sessionPlaces(e) });
+}
+/* Registra uno spostamento (con l'ora). Ritorna false se era già lì. */
+function movePlace(e, place, ts) {
+  if (!SLEEP_PLACES[place]) return false;
+  ensurePlaces(e);
+  const list = e.data.places.slice().sort((a, b) => a.ts - b.ts);
+  const last = list[list.length - 1];
+  if (last.place === place) return false;
+  const t = Math.max(ts || Date.now(), last.ts);
+  e.data = Object.assign({}, e.data, { places: list.concat([{ ts: t, place }]), place });
+  return true;
+}
+/* minuti di sonno effettivo per luogo, dentro [from, to] */
+function placeMinutes(e, from, to, now) {
+  const segs = sessionPlaces(e);
+  const out = {};
+  segs.forEach((sg, i) => {
+    const a = i === 0 ? -Infinity : sg.ts;
+    const b = i < segs.length - 1 ? segs[i + 1].ts : Infinity;
+    const lo = Math.max(a, from == null ? -Infinity : from);
+    const hi = Math.min(b, to == null ? Infinity : to);
+    if (hi <= lo) return;
+    const m = sleepNetMin(e, lo, hi, now);
+    if (m > 0) out[sg.place] = (out[sg.place] || 0) + m;
+  });
+  return out;
+}
+/* Da quando dorme "di seguito" al momento t: l'ultimo addormentamento (inizio o fine di una pausa) */
+function asleepSince(e, t) {
+  let st = e.ts;
+  sessionPauses(e).forEach(p => { if (p.e != null && p.e <= t && p.e > st) st = p.e; });
+  return st;
+}
+
 /* ---------- AZIONI AL TAP ---------- */
 
 /* Tipo scelto per il prossimo sonno: se non scelto, si deduce dall'ora (19-6 = notte) */
@@ -374,6 +435,7 @@ function sleepStart(place) {
     id: uid(), child_id: child.id, kind: 'sleep', ts: now,
     data: { end_ts: null, type: currentTypeSel(), place: SLEEP_PLACES[place] ? place : 'arms', pauses: [] }
   };
+  ev.data.places = [{ ts: now, place: ev.data.place }];
   window.__sleepTypeSel = null;
   DATA.events.push(ev);
   saveData();
@@ -435,14 +497,33 @@ function startPause() {
   _savePausesFor(cur, cur.data.pauses.concat([{ s: Date.now(), e: null }]), 'Pausa iniziata');
 }
 
-function endPause() {
+/* Si è riaddormentato. Se dato, 'place' = dove (registra lo spostamento). */
+function endPause(place) {
   const child = getActiveChild();
   if (!child) return;
   const cur = currentSleep(child.id);
   if (!cur) return;
   ensurePauses(cur);
   const now = Date.now();
-  _savePausesFor(cur, cur.data.pauses.map(p => p.e == null ? { s: p.s, e: Math.max(now, p.s) } : p), 'Riprende a dormire');
+  let msg = 'Riprende a dormire';
+  if (place && place !== currentPlaceOf(cur) && movePlace(cur, place, now)) {
+    msg = 'Riprende a dormire: ' + SLEEP_PLACES[place].short;
+  }
+  _savePausesFor(cur, cur.data.pauses.map(p => p.e == null ? { s: p.s, e: Math.max(now, p.s) } : p), msg);
+}
+
+/* Ripreso in braccio (dopo averlo posato): continua a dormire, ma in braccio */
+function pickUp() {
+  const child = getActiveChild();
+  if (!child) return;
+  const cur = currentSleep(child.id);
+  if (!cur) return;
+  if (movePlace(cur, 'arms', Date.now())) {
+    saveData();
+    syncPushEvent(cur);
+    toast('Ripreso in braccio');
+  }
+  refreshSleepViews();
 }
 
 /* Pausa già finita: "è stato sveglio N minuti" (finisce adesso) */
@@ -492,7 +573,7 @@ function openPutdownSheet() {
   if (!child) return;
   const cur = currentSleep(child.id);
   if (!cur) { toast('Prima segna che si è addormentato'); return; }
-  const after = Math.max(0, Math.round((Date.now() - cur.ts) / MIN_MS));
+  const after = Math.max(0, Math.round((Date.now() - asleepSince(cur, Date.now())) / MIN_MS));
 
   let hint = '';
   if (after < 10) hint = 'È ancora presto: di solito conviene aspettare il sonno profondo (15-20 min). Decidi tu.';
@@ -508,7 +589,7 @@ function openPutdownSheet() {
       <button onclick="confirmPutdown('bed')"><span class="sp-ico">🛌</span><span>Lettone</span></button>
       <button onclick="confirmPutdown('other')"><span class="sp-ico">✨</span><span>Altro</span></button>
     </div>
-    <div class="ev-hint" style="margin-top:12px">L'esito lo capisco io: se dorme ancora dopo ${PUTDOWN_STAY_MIN} minuti vale come «resta giù», se si sveglia prima come «si è svegliato». Puoi correggerlo dopo.</div>
+    <div class="ev-hint" style="margin-top:12px">L'esito lo capisco io: se dorme ancora dopo ${PUTDOWN_STAY_MIN} minuti vale come «resta giù»; se si sveglia prima (una pausa o la fine del sonno) come «si è svegliato». Se poi lo riprendi in braccio, tocca «Ripreso in braccio». Puoi correggere tutto dopo.</div>
     <div class="phase-flag" style="margin-top:14px">Sicurezza: sempre a pancia in su, su superficie piana e rigida. Se si è addormentato in fascia o in braccio, tienilo d'occhio con il viso libero e il mento staccato dal petto. Se rischi di addormentarti tu, mai su divano o poltrona.</div>`;
   document.getElementById('sheetOverlay').classList.add('open');
   document.getElementById('sheet').classList.add('open');
@@ -522,15 +603,15 @@ function confirmPutdown(place) {
   const now = Date.now();
   const pd = {
     id: uid(), child_id: child.id, kind: 'putdown', ts: now,
-    data: { sleep_id: cur.id, after_min: Math.max(0, Math.round((now - cur.ts) / MIN_MS)), place, result: null }
+    data: { sleep_id: cur.id, after_min: Math.max(0, Math.round((now - asleepSince(cur, now)) / MIN_MS)), place, result: null }
   };
   DATA.events.push(pd);
-  cur.data = Object.assign({}, cur.data, { place });
+  movePlace(cur, place, now);
   saveData();
   syncPushEvent(pd);
   syncPushEvent(cur);
   closeSheet();
-  toast('Posato. Se si sveglia tocca «Si è svegliato»');
+  toast('Posato. Se si sveglia: tocca «Pausa»');
   refreshSleepViews();
 }
 
@@ -680,9 +761,13 @@ function saveQuickTime() {
     const prevEnd = prev ? sleepEndTs(prev) : null;
     if (prevEnd != null && ts < prevEnd) { toast(`Si sovrappone al sonno precedente (finito alle ${fmtTime(prevEnd)})`); return; }
     ev.ts = ts;
-    // i posamenti collegati ricalcolano "dopo quanti minuti"
+    if (Array.isArray(ev.data.places) && ev.data.places.length) {
+      const pl = sessionPlaces(ev);
+      ev.data = Object.assign({}, ev.data, { places: pl.map((x, i) => i === 0 ? { ts, place: x.place } : x) });
+    }
+    // i posamenti collegati ricalcolano "dopo quanti minuti" dall'ultimo addormentamento
     DATA.events.filter(e => e.kind === 'putdown' && e.data && e.data.sleep_id === ev.id).forEach(pd => {
-      pd.data = Object.assign({}, pd.data, { after_min: Math.max(0, Math.round((pd.ts - ts) / MIN_MS)) });
+      pd.data = Object.assign({}, pd.data, { after_min: Math.max(0, Math.round((pd.ts - asleepSince(ev, pd.ts)) / MIN_MS)) });
       syncPushEvent(pd);
     });
   } else {
@@ -698,17 +783,77 @@ function saveQuickTime() {
   refreshSleepViews();
 }
 
+/* ---------- INIZIO DELLA PAUSA IN CORSO ---------- */
+
+function openPauseStart() {
+  const child = getActiveChild();
+  if (!child) return;
+  const cur = currentSleep(child.id);
+  const open = cur ? openPauseOf(cur) : null;
+  if (!open) return;
+  const p = _dtParts(open.s);
+  const now = Date.now();
+  const closed = sessionPauses(cur).filter(x => x.e != null && x.e <= open.s);
+  const floor = Math.max(cur.ts, closed.reduce((m, x) => Math.max(m, x.e), 0));
+  const maxAgo = Math.floor((now - floor) / MIN_MS);
+  const presets = [0, 2, 5, 10, 15, 20, 30, 45].filter(m => m <= maxAgo);
+  document.getElementById('sheetTitle').textContent = 'Quando è iniziata la pausa?';
+  document.getElementById('sheetSub').textContent = child.name;
+  document.getElementById('sheetBody').innerHTML = `
+    <div class="ev-form">
+      <div class="phase-section-body">Segnata alle <strong>${fmtTime(open.s)}</strong>. Se l'hai avviata in ritardo, scegli quanto tempo fa si è svegliato:</div>
+      <div class="ev-choice" style="margin-top:10px">
+        ${presets.map(m => `<button type="button" class="ev-choice-btn" style="min-width:70px" onclick="setQuickTimeAgo(${m})">${m === 0 ? 'adesso' : m + ' min fa'}</button>`).join('')}
+      </div>
+      <label class="ev-label">Oppure imposta l'ora esatta</label>
+      <div class="ev-form-row two">
+        <input type="date" id="qtD" class="ev-input" value="${p.date}">
+        <input type="time" id="qtT" class="ev-input" value="${p.time}">
+      </div>
+      <div class="ev-hint" style="margin-top:8px">Il sonno non può iniziare prima delle ${fmtTime(floor)}.</div>
+      <div class="ev-actions">
+        <button class="ev-delete" style="color:var(--text-medium)" onclick="openSleepForm('${cur.id}')">Modifica tutto</button>
+        <button class="ev-save" onclick="savePauseStart()">Salva</button>
+      </div>
+    </div>`;
+  document.getElementById('sheetOverlay').classList.add('open');
+  document.getElementById('sheet').classList.add('open');
+}
+
+function savePauseStart() {
+  const child = getActiveChild();
+  if (!child) return;
+  const cur = currentSleep(child.id);
+  const open = cur ? openPauseOf(cur) : null;
+  if (!open) { closeSheet(); return; }
+  const ts = _dtParse(document.getElementById('qtD').value, document.getElementById('qtT').value);
+  if (isNaN(ts)) { toast('Manca l\'ora'); return; }
+  if (ts > Date.now() + MIN_MS) { toast('L\'orario è nel futuro'); return; }
+  const prevEnd = sessionPauses(cur).filter(x => x.e != null && x.e <= open.s).reduce((m, x) => Math.max(m, x.e), 0);
+  const floor = Math.max(cur.ts, prevEnd);
+  if (ts < floor) { toast(`Troppo presto: prima delle ${fmtTime(floor)} stava ancora dormendo o era già in un'altra pausa`); return; }
+  ensurePauses(cur);
+  const t = Math.min(ts, Date.now());
+  cur.data = Object.assign({}, cur.data, { pauses: cur.data.pauses.map(x => x.e == null ? { s: t, e: null } : x) });
+  saveData();
+  syncPushEvent(cur);
+  closeSheet();
+  toast('Inizio pausa: ' + fmtTime(t));
+  refreshSleepViews();
+}
+
 function openQuickPlace() {
   const child = getActiveChild();
   if (!child) return;
   const cur = currentSleep(child.id);
   if (!cur) return;
-  document.getElementById('sheetTitle').textContent = 'Dove dorme?';
+  document.getElementById('sheetTitle').textContent = 'Dove dorme adesso?';
   document.getElementById('sheetSub').textContent = child.name;
   document.getElementById('sheetBody').innerHTML = `
     <div class="sleep-places">
-      ${SLEEP_PLACE_ORDER.map(k => `<button class="${cur.data.place === k ? 'is-current' : ''}" onclick="setCurrentPlace('${k}')"><span class="sp-ico">${SLEEP_PLACES[k].ico}</span><span>${SLEEP_PLACES[k].short}</span></button>`).join('')}
-    </div>`;
+      ${SLEEP_PLACE_ORDER.map(k => `<button class="${currentPlaceOf(cur) === k ? 'is-current' : ''}" onclick="setCurrentPlace('${k}')"><span class="sp-ico">${SLEEP_PLACES[k].ico}</span><span>${SLEEP_PLACES[k].short}</span></button>`).join('')}
+    </div>
+    <div class="ev-hint" style="margin-top:12px">Il sonno continua: segno solo lo spostamento, con l'ora di adesso. Per i posamenti da monitorare usa «L'ho posato».</div>`;
   document.getElementById('sheetOverlay').classList.add('open');
   document.getElementById('sheet').classList.add('open');
 }
@@ -718,7 +863,7 @@ function setCurrentPlace(place) {
   if (!child) return;
   const cur = currentSleep(child.id);
   if (!cur || !SLEEP_PLACES[place]) { closeSheet(); return; }
-  cur.data = Object.assign({}, cur.data, { place });
+  movePlace(cur, place, Date.now());
   saveData();
   syncPushEvent(cur);
   closeSheet();
@@ -742,44 +887,197 @@ function _dtParse(dateStr, timeStr) {
 }
 
 let formPauses = [];
+let formMoves = [];   // spostamenti dopo il primo luogo: [{ts, place}]
+
+/* luogo in cui sta nel form all'istante t (primo luogo + spostamenti) */
+function formPlaceAt(ts) {
+  const first = (document.getElementById('slPlaceV') || {}).value || 'arms';
+  let pl = first;
+  formMoves.slice().sort((a, b) => a.ts - b.ts).forEach(m => { if (m.ts <= ts) pl = m.place; });
+  return pl;
+}
+/* inizio e fine "utile" del sonno nel form */
+function formBounds() {
+  const startTs = _dtParse(document.getElementById('slSD').value, document.getElementById('slST').value);
+  if (isNaN(startTs)) return null;
+  const ongoing = document.getElementById('slOngoing').checked;
+  const endTs = ongoing ? null : _dtParse(document.getElementById('slED').value, document.getElementById('slET').value);
+  const limit = (endTs != null && !isNaN(endTs)) ? endTs : Date.now();
+  return { startTs, limit };
+}
+/* data dedotta dall'ora: il primo giorno utile in cui ci sta dentro il sonno */
+function formResolveTime(tStr, lenMs, strictAfterStart) {
+  const b = formBounds();
+  if (!b || !tStr) return null;
+  for (let d = 0; d <= 2; d++) {
+    const n = new Date(b.startTs); n.setHours(12, 0, 0, 0); n.setDate(n.getDate() + d);
+    const cand = _dtParse(dateOf(n.getTime()), tStr);
+    const afterStart = strictAfterStart ? cand > b.startTs : cand >= b.startTs;
+    if (afterStart && cand + lenMs <= b.limit) return cand;
+  }
+  return null;
+}
+function placeChipsHtml(group, cur) {
+  return `<div class="ev-choice">${SLEEP_PLACE_ORDER.map(k => `<button type="button" class="ev-choice-btn ${cur === k ? 'selected' : ''}" data-g="${group}" data-v="${k}" onclick="setSleepChip('${group}','${k}')">${SLEEP_PLACES[k].ico} ${SLEEP_PLACES[k].short}</button>`).join('')}</div>
+    <input type="hidden" id="${group}V" value="${cur}">`;
+}
+
+let formPauseEdit = null;   // indice della pausa che sto modificando
+let formMoveEdit = null;    // indice dello spostamento che sto modificando
+
+function moveRowsHtml() {
+  if (!formMoves.length) return '<div class="ev-hint">Nessuno spostamento. Mentre dorme, tocca il luogo nella scheda per segnarli.</div>';
+  return formMoves.map((m, i) => {
+    const pl = SLEEP_PLACES[m.place] || SLEEP_PLACES.other;
+    return `<div class="pz-row tappable ${formMoveEdit === i ? 'is-editing' : ''}" onclick="editFormMove(${i})"><span><strong>${fmtTime(m.ts)}</strong> · ${pl.ico} ${pl.short} <em class="pz-pen">✎</em></span><button type="button" class="pz-del" onclick="event.stopPropagation();removeFormMove(${i})" aria-label="Elimina spostamento">✕</button></div>`;
+  }).join('');
+}
+function renderMoveArea() {
+  const el = document.getElementById('slMoveList');
+  if (el) el.innerHTML = moveRowsHtml();
+  const ed = document.getElementById('slMoveEdit');
+  if (!ed) return;
+  const m = formMoveEdit != null ? formMoves[formMoveEdit] : null;
+  if (!m) { ed.innerHTML = ''; return; }
+  ed.innerHTML = `<div class="pz-edit">
+    <div class="pz-edit-t">Modifica spostamento</div>
+    <input type="time" id="slEMT" class="ev-input" value="${_dtParts(m.ts).time}" aria-label="Ora dello spostamento">
+    <label class="ev-label" style="margin-top:10px">Dove</label>
+    ${placeChipsHtml('slEM', m.place)}
+    <div class="ev-actions">
+      <button type="button" class="ev-delete" style="color:var(--text-medium)" onclick="cancelFormMoveEdit()">Annulla</button>
+      <button type="button" class="ev-save" onclick="applyFormMoveEdit()">Aggiorna</button>
+    </div>
+  </div>`;
+}
+function editFormMove(i) {
+  formMoveEdit = (formMoveEdit === i) ? null : i;
+  renderMoveArea();
+}
+function cancelFormMoveEdit() { formMoveEdit = null; renderMoveArea(); }
+function applyFormMoveEdit() {
+  const m = formMoves[formMoveEdit];
+  if (!m) { cancelFormMoveEdit(); return; }
+  const ts = formResolveTime(document.getElementById('slEMT').value, 0, true);
+  if (ts == null) { toast('Lo spostamento deve stare dentro il sonno'); return; }
+  m.ts = ts;
+  m.place = document.getElementById('slEMV').value || m.place;
+  formMoves.sort((a, b) => a.ts - b.ts);
+  formMoveEdit = null;
+  renderMoveArea();
+}
+function removeFormMove(i) {
+  formMoves.splice(i, 1);
+  formMoveEdit = null;
+  renderMoveArea();
+}
 
 function pauseRowsHtml() {
   if (!formPauses.length) return '<div class="ev-hint">Nessuna pausa.</div>';
   return formPauses.map((p, i) => {
     const dur = p.e == null ? 'in corso' : (p.e - p.s < MIN_MS ? 'breve' : fmtDur((p.e - p.s) / MIN_MS));
-    return `<div class="pz-row"><span><strong>${fmtTime(p.s)}</strong> · ${dur}</span><button type="button" class="pz-del" onclick="removeFormPause(${i})" aria-label="Elimina pausa">✕</button></div>`;
+    const rm = p.e != null ? formMoves.find(m => m.ts === p.e) : null;
+    const rp = rm ? ' · poi ' + (SLEEP_PLACES[rm.place] || SLEEP_PLACES.other).ico : '';
+    return `<div class="pz-row tappable ${formPauseEdit === i ? 'is-editing' : ''}" onclick="editFormPause(${i})"><span><strong>${fmtTime(p.s)}</strong> · ${dur}${rp} <em class="pz-pen">✎</em></span><button type="button" class="pz-del" onclick="event.stopPropagation();removeFormPause(${i})" aria-label="Elimina pausa">✕</button></div>`;
   }).join('');
+}
+function pauseAddHtml() {
+  const p = formPauseEdit != null ? formPauses[formPauseEdit] : null;
+  if (!p) {
+    const st = (document.getElementById('slST') || {}).value || '';
+    return `<div class="pz-add">
+        <input type="time" id="slPT" class="ev-input" value="${st}" aria-label="Ora di inizio pausa">
+        <input type="text" id="slPM" class="ev-input" inputmode="numeric" placeholder="minuti" aria-label="Minuti di pausa">
+        <button type="button" class="pz-add-btn" onclick="addFormPause()">+ pausa</button>
+      </div>`;
+  }
+  const ongoing = p.e == null;
+  const min = ongoing ? '' : Math.max(1, Math.round((p.e - p.s) / MIN_MS));
+  const rp = ongoing ? null : formPlaceAt(p.e);
+  return `<div class="pz-edit">
+      <div class="pz-edit-t">Modifica pausa</div>
+      <div class="pz-edit-row">
+        <div><label class="ev-label" style="margin-top:0">Inizio</label><input type="time" id="slEPT" class="ev-input" value="${_dtParts(p.s).time}" aria-label="Ora di inizio pausa"></div>
+        <div><label class="ev-label" style="margin-top:0">${ongoing ? 'Durata' : 'Minuti'}</label>
+          ${ongoing ? '<div class="ev-hint" style="margin:10px 0 0">in corso</div>' : `<input type="text" id="slEPM" class="ev-input" inputmode="numeric" value="${min}" aria-label="Minuti di pausa">`}</div>
+      </div>
+      ${(ongoing || !editingSleepId) ? '' : `<label class="ev-label" style="margin-top:12px">Si è riaddormentato…</label>${placeChipsHtml('slER', rp)}`}
+      <div class="ev-actions">
+        <button type="button" class="ev-delete" style="color:var(--text-medium)" onclick="cancelFormPauseEdit()">Annulla</button>
+        <button type="button" class="ev-save" onclick="applyFormPauseEdit()">Aggiorna</button>
+      </div>
+    </div>`;
+}
+function renderPauseArea() {
+  const el = document.getElementById('slPauseList');
+  if (el) el.innerHTML = pauseRowsHtml();
+  const ad = document.getElementById('slPauseAdd');
+  if (ad) ad.innerHTML = pauseAddHtml();
+  renderMoveArea();
+}
+function editFormPause(i) {
+  formPauseEdit = (formPauseEdit === i) ? null : i;
+  renderPauseArea();
+}
+function cancelFormPauseEdit() { formPauseEdit = null; renderPauseArea(); }
+function applyFormPauseEdit() {
+  const i = formPauseEdit;
+  const p = formPauses[i];
+  if (!p) { cancelFormPauseEdit(); return; }
+  const b = formBounds();
+  if (!b) { toast('Prima metti l\'ora di addormentamento'); return; }
+  const ongoing = p.e == null;
+  const tStr = document.getElementById('slEPT').value;
+  if (!tStr) { toast('Metti a che ora è iniziata la pausa'); return; }
+  let min = 0;
+  if (!ongoing) {
+    min = Math.round(parseDecimalInput(document.getElementById('slEPM').value));
+    if (!(min >= 1 && min <= 240)) { toast('Metti i minuti di pausa (da 1 a 240)'); return; }
+  }
+  const s = formResolveTime(tStr, min * MIN_MS, false);
+  if (s == null) { toast('La pausa deve stare dentro il sonno'); return; }
+  const e = ongoing ? null : s + min * MIN_MS;
+  const clash = formPauses.some((q, j) => j !== i && s < (q.e != null ? q.e : b.limit) && (e != null ? e : b.limit) > q.s);
+  if (clash) { toast('Si sovrappone a un\'altra pausa'); return; }
+  if (!ongoing) {
+    // il "dove si è riaddormentato" è lo spostamento registrato proprio alla fine della pausa
+    const rpEl = document.getElementById('slERV');
+    const oldE = p.e;
+    if (rpEl) formMoves = formMoves.filter(m => m.ts !== oldE);
+    p.s = s; p.e = e;
+    const rp = rpEl ? rpEl.value : null;
+    if (rp && rp !== formPlaceAt(e)) {
+      formMoves.push({ ts: e, place: rp });
+      formMoves.sort((a, c) => a.ts - c.ts);
+    }
+  } else {
+    p.s = s;
+  }
+  formPauses.sort((a, c) => a.s - c.s);
+  formPauseEdit = null;
+  renderPauseArea();
 }
 function removeFormPause(i) {
   formPauses.splice(i, 1);
-  const el = document.getElementById('slPauseList');
-  if (el) el.innerHTML = pauseRowsHtml();
+  formPauseEdit = null;
+  renderPauseArea();
 }
 function addFormPause() {
-  const startTs = _dtParse(document.getElementById('slSD').value, document.getElementById('slST').value);
-  if (isNaN(startTs)) { toast('Prima metti l\'ora di addormentamento'); return; }
-  const ongoing = document.getElementById('slOngoing').checked;
-  const endTs = ongoing ? null : _dtParse(document.getElementById('slED').value, document.getElementById('slET').value);
-  const limit = (endTs != null && !isNaN(endTs)) ? endTs : Date.now();
+  const bd = formBounds();
+  if (!bd) { toast('Prima metti l\'ora di addormentamento'); return; }
   const tStr = document.getElementById('slPT').value;
   const min = Math.round(parseDecimalInput(document.getElementById('slPM').value));
   if (!tStr) { toast('Metti a che ora è iniziata la pausa'); return; }
   if (!(min >= 1 && min <= 240)) { toast('Metti i minuti di pausa (da 1 a 240)'); return; }
-  // la data si ricava dal sonno: il primo giorno utile in cui la pausa sta dentro il sonno
-  let s = null;
-  for (let d = 0; d <= 2; d++) {
-    const n = new Date(startTs); n.setHours(12, 0, 0, 0); n.setDate(n.getDate() + d);
-    const cand = _dtParse(dateOf(n.getTime()), tStr);
-    if (cand >= startTs && cand + min * MIN_MS <= limit) { s = cand; break; }
-  }
+  const s = formResolveTime(tStr, min * MIN_MS, false);
   if (s == null) { toast('La pausa deve stare dentro il sonno'); return; }
   const e = s + min * MIN_MS;
-  const clash = formPauses.some(p => s < (p.e != null ? p.e : limit) && e > p.s);
+  const clash = formPauses.some(p => s < (p.e != null ? p.e : bd.limit) && e > p.s);
   if (clash) { toast('Si sovrappone a un\'altra pausa'); return; }
   formPauses.push({ s, e });
-  formPauses.sort((a, b) => a.s - b.s);
-  document.getElementById('slPauseList').innerHTML = pauseRowsHtml();
-  document.getElementById('slPM').value = '';
+  formPauses.sort((x, y) => x.s - y.s);
+  formPauseEdit = null;
+  renderPauseArea();
 }
 
 function openSleepForm(evId) {
@@ -793,8 +1091,11 @@ function openSleepForm(evId) {
   const endTs = ex ? sleepEndTs(ex) : now;
   const ongoing = ex ? endTs == null : false;
   const type = ex ? sleepType(ex) : sleepTypeFor(startTs);
-  const place = ex ? (ex.data.place || 'arms') : 'arms';
+  const segs = ex ? sessionPlaces(ex) : [];
+  const place = ex ? segs[0].place : 'arms';
+  formMoves = ex ? segs.slice(1).map(x => ({ ts: x.ts, place: x.place })) : [];
   formPauses = ex ? sessionPauses(ex).map(p => ({ s: p.s, e: p.e })) : [];
+  formPauseEdit = null; formMoveEdit = null;
   const sp = _dtParts(startTs), ep = _dtParts(endTs != null ? endTs : now);
   const chip = (g, v, label, cur) => `<button type="button" class="ev-choice-btn ${cur === v ? 'selected' : ''}" data-g="${g}" data-v="${v}" onclick="setSleepChip('${g}','${v}')">${label}</button>`;
 
@@ -805,7 +1106,7 @@ function openSleepForm(evId) {
       <label class="ev-label">Tipo</label>
       <div class="ev-choice">${chip('slType', 'nap', '☀️ Pisolino', type)}${chip('slType', 'night', '🌙 Notte', type)}</div>
       <input type="hidden" id="slTypeV" value="${type}">
-      <label class="ev-label">Dove dorme</label>
+      <label class="ev-label">${formMoves.length ? 'Dove dorme (all\'inizio)' : 'Dove dorme'}</label>
       <div class="ev-choice">${SLEEP_PLACE_ORDER.map(k => chip('slPlace', k, SLEEP_PLACES[k].ico + ' ' + SLEEP_PLACES[k].short, place)).join('')}</div>
       <input type="hidden" id="slPlaceV" value="${place}">
       <label class="ev-label">Si è addormentato</label>
@@ -821,11 +1122,14 @@ function openSleepForm(evId) {
       <label class="sleep-check"><input type="checkbox" id="slOngoing" ${ongoing ? 'checked' : ''}> sta ancora dormendo</label>
       <label class="ev-label">Pause (è stato sveglio ma il sonno non è finito)</label>
       <div id="slPauseList" class="pz-list">${pauseRowsHtml()}</div>
-      <div class="pz-add">
+      <div id="slPauseAdd"><div class="pz-add">
         <input type="time" id="slPT" class="ev-input" value="${sp.time}" aria-label="Ora di inizio pausa">
         <input type="text" id="slPM" class="ev-input" inputmode="numeric" placeholder="minuti" aria-label="Minuti di pausa">
         <button type="button" class="pz-add-btn" onclick="addFormPause()">+ pausa</button>
-      </div>
+      </div></div>
+      ${ex ? `<label class="ev-label">Spostamenti (da un posto all'altro)</label>
+      <div id="slMoveList" class="pz-list">${moveRowsHtml()}</div>
+      <div id="slMoveEdit"></div>` : ''}
       <label class="ev-label">Nota (opzionale)</label>
       <textarea id="slNote" class="ev-input" rows="2" maxlength="300">${escapeHtml(ex?.note || '')}</textarea>
       <div class="ev-actions">
@@ -863,19 +1167,22 @@ function saveSleepForm() {
   if (pauses.some(p => p.s < startTs || p.s > limit || (p.e != null && p.e > limit))) {
     toast('Ci sono pause fuori dall\'orario del sonno: controlla gli orari'); return;
   }
+  const moves = formMoves.filter(m => m.ts > startTs && m.ts <= limit).sort((a, b) => a.ts - b.ts);
+  const places = [{ ts: startTs, place }].concat(moves);
+  const lastPlace = places[places.length - 1].place;
   const note = (document.getElementById('slNote').value || '').trim();
 
   const ex = editingSleepId ? DATA.events.find(e => e.id === editingSleepId && e.kind === 'sleep') : null;
   let ev;
   if (ex) {
     ex.ts = startTs;
-    ex.data = Object.assign({}, ex.data, { end_ts: endTs, type, place, pauses, wakes: [] });
+    ex.data = Object.assign({}, ex.data, { end_ts: endTs, type, place: lastPlace, places, pauses, wakes: [] });
     ex.note = note || undefined;
     ev = ex;
   } else {
     ev = {
       id: uid(), child_id: child.id, kind: 'sleep', ts: startTs,
-      data: { end_ts: endTs, type, place, pauses },
+      data: { end_ts: endTs, type, place: lastPlace, places, pauses },
       note: note || undefined
     };
     DATA.events.push(ev);

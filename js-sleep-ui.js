@@ -53,14 +53,16 @@ function setRing(root, pct) {
 /* ---------- SCHEDA: SVEGLIO ---------- */
 
 function chipsHtml(cur, now) {
-  const place = SLEEP_PLACES[cur.data.place] || SLEEP_PLACES.other;
+  const segs = sessionPlaces(cur);
+  const place = SLEEP_PLACES[segs[segs.length - 1].place] || SLEEP_PLACES.other;
+  const trail = segs.length > 1 ? segs.slice(0, -1).map(x => (SLEEP_PLACES[x.place] || SLEEP_PLACES.other).ico).join('') + '→' : '';
   const ps = sessionPauses(cur);
   const pMin = pauseMinIn(cur, cur.ts, now, now);
   const pTxt = ps.length
     ? `⏸️ ${ps.length} ${ps.length === 1 ? 'pausa' : 'pause'}${pMin >= 1 ? ' · ' + fmtDur(pMin) : ''} ✎`
     : '';
   return `<div class="sl-chips">
-    <button class="sl-chip" onclick="openQuickPlace()">${place.ico} ${place.label} ✎</button>
+    <button class="sl-chip" onclick="openQuickPlace()">${trail}${place.ico} ${place.label} ✎</button>
     ${pTxt ? `<button class="sl-chip" onclick="openSleepForm('${cur.id}')">${pTxt}</button>` : ''}
   </div>`;
 }
@@ -172,7 +174,7 @@ function renderHeroSleeping(child, cur, now) {
       h += `<div class="sl-night-body">
         <div class="sl-night-lbl">in pausa da</div>
         <div class="sl-night-time js-ptimer">${fmtElapsed(now - open.s)}</div>
-        <div class="sl-night-sub">dalle ${fmtTime(open.s)} · ha dormito <b class="js-net-small">${fmtDur(netMs / MIN_MS)}</b></div>
+        <div class="sl-night-sub"><button class="sl-link" onclick="openPauseStart()">dalle ${fmtTime(open.s)} ✎</button> · ha dormito <b class="js-net-small">${fmtDur(netMs / MIN_MS)}</b></div>
       </div>`;
     } else {
       h += `<div class="sl-night-body">
@@ -191,7 +193,7 @@ function renderHeroSleeping(child, cur, now) {
       ${ringSvg(pct, null, !full)}
       <div class="sl-ring-center">
         ${paused
-          ? `<div class="sl-small">in pausa da</div>
+          ? `<button class="sl-link" onclick="openPauseStart()">in pausa dalle ${fmtTime(open.s)} ✎</button>
              <div class="sl-time js-ptimer">${fmtElapsed(now - open.s)}</div>
              <div class="sl-small">ha dormito <b class="js-net-small">${fmtDur(netMs / MIN_MS)}</b></div>`
           : `<div class="sl-time js-net">${fmtElapsed(netMs)}</div>
@@ -203,16 +205,24 @@ function renderHeroSleeping(child, cur, now) {
 
   h += chipsHtml(cur, now);
 
-  if (pd) {
-    h += `<div class="sl-note tappable" onclick="openPutdownEdit('${pd.id}')">Posato alle ${fmtTime(pd.ts)} (dopo ${pd.data.after_min} min) ✎. Se si sveglia, tocca «Si è svegliato».</div>`;
+  const curPlace = currentPlaceOf(cur);
+  const isDown = DOWN_PLACES.includes(curPlace);
+  if (pd && !paused && isDown && pd.ts >= asleepSince(cur, now)) {
+    h += `<div class="sl-note tappable" onclick="openPutdownEdit('${pd.id}')">Posato alle ${fmtTime(pd.ts)} (dopo ${pd.data.after_min} min) ✎. Se si sveglia ma poi si riaddormenta: tocca «Pausa». Se il sonno è finito: «Si è svegliato».</div>`;
   }
-  if (cur.data.place === 'bed') {
+  if (curPlace === 'bed') {
     h += `<div class="sl-note">Nel lettone: niente cuscini o coperte vicino a lui e, se puoi, rimettilo nel suo spazio appena possibile.</div>`;
   }
 
   if (paused) {
-    h += `<div class="sl-note">Se non si riaddormenta, il sonno risulta finito alle ${fmtTime(open.s)} (quando è iniziata la pausa) e da lì conto la veglia.</div>`;
-    h += `<button class="sl-main resume" onclick="endPause()">▶️ Riprende a dormire</button>
+    h += `<div class="sl-start">
+        <div class="sl-start-lbl">Si è riaddormentato…</div>
+        <div class="sleep-places">
+          ${SLEEP_PLACE_ORDER.map(k => `<button class="${curPlace === k ? 'is-current' : ''}" onclick="endPause('${k}')"><span class="sp-ico">${SLEEP_PLACES[k].ico}</span><span>${SLEEP_PLACES[k].short}</span></button>`).join('')}
+        </div>
+        <div class="ev-hint sl-hint">Scegli dove: se è dove era prima tocca quello evidenziato.</div>
+      </div>
+      <div class="sl-note">Se non si riaddormenta, il sonno risulta finito alle ${fmtTime(open.s)} (quando è iniziata la pausa) e da lì conto la veglia.</div>
       <div class="sl-actions">
         <button onclick="sleepWakeAtPause()">☀️ Non si riaddormenta</button>
         <button onclick="openSleepForm('${cur.id}')">✎ Modifica</button>
@@ -221,7 +231,9 @@ function renderHeroSleeping(child, cur, now) {
     h += `<button class="sl-main wake" onclick="sleepWake()">☀️ Si è svegliato</button>
       <div class="sl-actions">
         <button onclick="openPauseSheet()">⏸️ Pausa</button>
-        <button onclick="openPutdownSheet()">🛏️ L'ho posato</button>
+        ${isDown
+          ? `<button onclick="pickUp()">🤱 Ripreso in braccio</button>`
+          : `<button onclick="openPutdownSheet()">🛏️ L'ho posato</button>`}
       </div>`;
   }
   h += `</div>`;
@@ -254,7 +266,7 @@ function renderTimeline(child, now) {
     const s = Math.max(e.ts, t0), t = Math.min(en != null ? en : now, now);
     const left = pos(s), w = Math.max(0.6, pos(t) - pos(s));
     const type = sleepType(e) === 'night' ? 'night' : 'nap';
-    const place = SLEEP_PLACES[e.data.place] || SLEEP_PLACES.other;
+    const place = SLEEP_PLACES[currentPlaceOf(e)] || SLEEP_PLACES.other;
     blocks += `<button class="sl-blk ${type} ${en == null ? 'js-tl-open' : ''}" data-s="${s}" style="left:${left.toFixed(2)}%;width:${w.toFixed(2)}%" onclick="openSleepForm('${e.id}')" aria-label="${type === 'night' ? 'Notte' : 'Pisolino'} ${fmtTime(e.ts)} ${place.short}"></button>`;
     sessionPauses(e).forEach(p => {
       const ps = Math.max(p.s, s), pe = Math.min(p.e != null ? p.e : now, t);
@@ -357,10 +369,11 @@ function renderPlaceSection(child, now) {
   const mins = { arms: 0, carrier: 0, crib: 0, bed: 0, other: 0 };
   let total = 0;
   sleepSessions(child.id).forEach(e => {
-    const m = sleepNetMin(e, from, now, now);
-    if (m <= 0) return;
-    const k = mins[e.data.place] != null ? e.data.place : 'other';
-    mins[k] += m; total += m;
+    const pm = placeMinutes(e, from, now, now);
+    Object.keys(pm).forEach(k => {
+      const kk = mins[k] != null ? k : 'other';
+      mins[kk] += pm[k]; total += pm[k];
+    });
   });
   if (total < 60) return '';
   let h = `<div class="card-eyebrow eb-spaced">dove ha dormito · ultimi 7 giorni</div><div class="sleep-panel"><div class="pd-table">`;
@@ -465,7 +478,8 @@ function renderSleepHistory(child, now) {
     h += `<div class="tk-day-eyebrow">${label}${filt !== 'night' && p ? ` · ☀️ ${fmtDur(p)}` : ''}${filt !== 'nap' && n ? ` · 🌙 ${fmtDur(n)}` : ''}</div>`;
     items.forEach(e => {
       const en = sleepEndTs(e);
-      const place = SLEEP_PLACES[e.data.place] || SLEEP_PLACES.other;
+      const segs = sessionPlaces(e);
+      const placeTxt = segs.map(x => { const pl = SLEEP_PLACES[x.place] || SLEEP_PLACES.other; return `${pl.ico} ${pl.short}`; }).join(' → ');
       const ps = sessionPauses(e);
       const pMin = pauseMinIn(e, e.ts, en != null ? en : now, now);
       const isNight = sleepType(e) === 'night';
@@ -476,7 +490,7 @@ function renderSleepHistory(child, now) {
             <span class="tk-row-label">${fmtTime(e.ts)} → ${en != null ? fmtTime(en) : 'in corso'}</span>
             <span class="tk-row-time">${fmtDur(sleepNetMin(e, null, null, now))}</span>
           </div>
-          <div class="tk-row-desc">${place.ico} ${place.short}${ps.length ? ` · ⏸️ ${ps.length} ${ps.length === 1 ? 'pausa' : 'pause'}${pMin >= 1 ? ' (' + fmtDur(pMin) + ')' : ''}` : ''}</div>
+          <div class="tk-row-desc">${placeTxt}${ps.length ? ` · ⏸️ ${ps.length} ${ps.length === 1 ? 'pausa' : 'pause'}${pMin >= 1 ? ' (' + fmtDur(pMin) + ')' : ''}` : ''}</div>
           ${e.note ? `<div class="tk-row-note">"${escapeHtml(e.note)}"</div>` : ''}
         </div>
       </div>`;
