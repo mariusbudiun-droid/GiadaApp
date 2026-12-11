@@ -85,7 +85,133 @@ function renderVaccineSection(child) {
     </div>`;
   });
 
+  html += renderOptionalVaccines(child);
   return html;
+}
+
+/* ---------- VACCINI FACOLTATIVI ----------
+   Eventi kind='vaccine_extra', data: { name, dose, status: 'done'|'scheduled' } */
+const VX_EXTRA_SUGGESTIONS = ['Antinfluenzale', 'Anti-COVID-19', 'Meningococco B', 'Meningococco ACWY', 'Varicella', 'Epatite A', 'Rotavirus', 'Anti-RSV'];
+const VX_EXTRA_DOSES = ['1ª dose', '2ª dose', '3ª dose', 'Richiamo', 'Dose unica'];
+
+function optionalVaccinesForChild(childId) {
+  const evs = eventsForChild(childId).filter(e => e.kind === 'vaccine_extra');
+  // Raggruppo per nome (ordine del gruppo = prima dose), dentro il gruppo per data
+  const firstTs = {};
+  evs.forEach(e => {
+    const k = (e.data?.name || '').trim().toLowerCase();
+    if (firstTs[k] === undefined || e.ts < firstTs[k]) firstTs[k] = e.ts;
+  });
+  return evs.sort((a,b) => {
+    const ka = (a.data?.name || '').trim().toLowerCase();
+    const kb = (b.data?.name || '').trim().toLowerCase();
+    if (ka !== kb) return (firstTs[ka] - firstTs[kb]) || ka.localeCompare(kb);
+    return a.ts - b.ts;
+  });
+}
+
+function renderOptionalVaccines(child) {
+  const list = optionalVaccinesForChild(child.id);
+  let html = `<div class="card-eyebrow eb-spaced">facoltativi</div>`;
+  html += `<button class="add-growth-btn" onclick="openOptionalVaccineForm()">+ aggiungi vaccino facoltativo</button>`;
+  if (list.length === 0) {
+    html += `<div class="empty-card"><div class="empty-text">Nessun vaccino facoltativo registrato (es. antinfluenzale).</div></div>`;
+    return html;
+  }
+  list.forEach(e => {
+    const d = parseDateStr(dateOf(e.ts));
+    const done = (e.data?.status || 'done') === 'done';
+    const badge = done ? `fatto il ${fmtDateShort(d)}` : `programmato per ${fmtDateShort(d)}`;
+    html += `<div class="vaccine-card ${done ? 'vx-done' : 'vx-scheduled'}" onclick="openOptionalVaccineForm('${e.id}')">
+      <div class="vaccine-card-head">
+        <div class="vaccine-card-name">${escapeHtml(e.data?.name || 'Vaccino')}</div>
+        <div class="vaccine-card-age">${escapeHtml(e.data?.dose || '')}</div>
+      </div>
+      <div class="vaccine-card-status">${escapeHtml(badge)}</div>
+    </div>`;
+  });
+  return html;
+}
+
+function openOptionalVaccineForm(evId) {
+  const child = getActiveChild();
+  if (!child) return;
+  const existing = evId ? DATA.events.find(e => e.id === evId) : null;
+  const status = existing?.data?.status || 'done';
+  const dose = existing?.data?.dose || '1ª dose';
+  const doses = VX_EXTRA_DOSES.includes(dose) ? VX_EXTRA_DOSES : VX_EXTRA_DOSES.concat([dose]);
+
+  document.getElementById('sheetTitle').textContent = existing ? 'Modifica vaccino facoltativo' : 'Nuovo vaccino facoltativo';
+  document.getElementById('sheetSub').textContent = child.name;
+
+  const html = `<div class="ev-form">
+    <label class="ev-label">Vaccino</label>
+    <input type="text" id="vxeName" class="ev-input" maxlength="120" list="vxeNameList" value="${escapeAttr(existing?.data?.name || '')}" placeholder="es. Antinfluenzale">
+    <datalist id="vxeNameList">${VX_EXTRA_SUGGESTIONS.map(n => `<option value="${escapeAttr(n)}">`).join('')}</datalist>
+    <div class="ev-form-row two">
+      <div><label class="ev-label">Dose</label>
+        <select id="vxeDose" class="ev-input">${doses.map(o => `<option value="${escapeAttr(o)}" ${o===dose?'selected':''}>${escapeHtml(o)}</option>`).join('')}</select>
+      </div>
+      <div><label class="ev-label">Data</label><input type="date" id="vxeDate" class="ev-input" value="${existing ? dateOf(existing.ts) : todayStr()}"></div>
+    </div>
+    <div class="vx-status-row">
+      <label class="vx-radio"><input type="radio" name="vxeStatus" value="done" ${status==='done'?'checked':''}> Fatto</label>
+      <label class="vx-radio"><input type="radio" name="vxeStatus" value="scheduled" ${status==='scheduled'?'checked':''}> Programmato</label>
+    </div>
+    <label class="ev-label">Nota (opzionale)</label>
+    <textarea id="vxeNote" class="ev-input" rows="2" maxlength="500" placeholder="es. lotto, reazioni">${escapeHtml(existing?.note || '')}</textarea>
+    <div class="ev-actions">
+      ${existing ? `<button class="ev-delete" onclick="deleteOptionalVaccine('${existing.id}')">Elimina</button>` : ''}
+      <button class="ev-save" onclick="saveOptionalVaccine('${existing ? existing.id : ''}')">${existing ? 'Salva' : 'Aggiungi'}</button>
+    </div>
+  </div>`;
+
+  document.getElementById('sheetBody').innerHTML = html;
+  document.getElementById('sheetOverlay').classList.add('open');
+  document.getElementById('sheet').classList.add('open');
+}
+
+function saveOptionalVaccine(evId) {
+  const child = getActiveChild();
+  if (!child) return;
+  const name = (document.getElementById('vxeName')?.value || '').trim();
+  const dose = document.getElementById('vxeDose')?.value || '';
+  const dateStr = document.getElementById('vxeDate')?.value;
+  const status = document.querySelector('input[name="vxeStatus"]:checked')?.value || 'done';
+  const note = (document.getElementById('vxeNote')?.value || '').trim();
+  if (!name) { toast('Serve il nome del vaccino'); return; }
+  if (!dateStr) { toast('Serve una data'); return; }
+  const ts = parseDateStr(dateStr).getTime();
+  const data = { name, dose, status };
+
+  let ev;
+  if (evId) {
+    const ix = DATA.events.findIndex(e => e.id === evId);
+    if (ix >= 0) {
+      ev = { ...DATA.events[ix], ts, data, note: note || undefined };
+      DATA.events[ix] = ev;
+    }
+  } else {
+    ev = { id: uid(), child_id: child.id, kind: 'vaccine_extra', ts, data, note: note || undefined };
+    DATA.events.push(ev);
+  }
+  saveData();
+  if (ev) syncPushEvent(ev);
+  closeSheet();
+  renderHealth();
+  toast('Salvato');
+}
+
+function deleteOptionalVaccine(evId) {
+  showConfirm('Cancellare questa dose?', 'L\'azione non si può annullare.', () => {
+    const child = getActiveChild();
+    DATA.events = DATA.events.filter(e => e.id !== evId);
+    saveData();
+    if (child) syncDeleteEvent(child.id, evId);
+    closeSheet();
+    renderHealth();
+    toast('Cancellato');
+  });
 }
 
 function openVaccineDetail(vaccineId) {

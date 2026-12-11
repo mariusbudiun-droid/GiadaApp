@@ -116,6 +116,26 @@ async function exportKinPdf() {
     y += 4;
   }
 
+  /* ---------- VACCINI FACOLTATIVI ---------- */
+  const extraVaccines = optionalVaccinesForChild(child.id).filter(e => (e.data?.status || 'done') === 'done');
+  if (extraVaccines.length > 0) {
+    if (y > 250) { doc.addPage(); y = 20; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('Vaccini facoltativi', marginX, y);
+    y += 6;
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    extraVaccines.forEach(e => {
+      if (y > 270) { doc.addPage(); y = 20; }
+      const d = parseDateStr(dateOf(e.ts));
+      const label = (e.data?.name || 'Vaccino') + (e.data?.dose ? ' — ' + e.data.dose : '');
+      doc.text('• ' + label + '  —  ' + fmtDateShort(d), marginX, y);
+      y += 6;
+    });
+    y += 4;
+  }
+
   /* ---------- TRAGUARDI / PRIME VOLTE ---------- */
   if (y > 250) { doc.addPage(); y = 20; }
   doc.setFont('helvetica', 'bold');
