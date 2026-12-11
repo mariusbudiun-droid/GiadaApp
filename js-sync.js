@@ -46,8 +46,9 @@ async function supaReq(path, opts = {}) {
     const txt = await res.text().catch(()=>'');
     throw new Error('supa ' + res.status + ': ' + txt);
   }
-  if (res.status === 204) return null;
-  return res.json();
+  // con "return=minimal" il server risponde 201 senza contenuto: non è un errore
+  const txt = await res.text();
+  return txt ? JSON.parse(txt) : null;
 }
 
 function generateInviteCode() {
