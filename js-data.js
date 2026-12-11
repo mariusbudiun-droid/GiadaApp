@@ -236,7 +236,7 @@ function deleteEventUndoable(id, label) {
   if (!ev) return;
   DATA.events = DATA.events.filter(e => e.id !== id);
   saveData();
-  syncDeleteEvent(ev.child_id, id);
+  syncDeleteEvent(ev.child_id, id, ev.kind);
   if (typeof closeSheet === 'function') closeSheet();
   refreshEventViews();
   toastUndo(label || 'Cancellato', () => {

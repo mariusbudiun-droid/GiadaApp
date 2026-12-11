@@ -279,8 +279,9 @@ function renderHomeUpcoming(child, now) {
   }
 
   if (!rows.length) return '';
+  const hint = (appts.length && SYNC.householdId && typeof renderPushHomeHint === 'function') ? renderPushHomeHint() : '';
   return `<div class="card-eyebrow eb-spaced">in arrivo e ultime novità</div>
-    <div class="home-up-card">${rows.join('')}</div>`;
+    <div class="home-up-card">${rows.join('')}</div>${hint}`;
 }
 
 function goToHealthTab(tab) {
