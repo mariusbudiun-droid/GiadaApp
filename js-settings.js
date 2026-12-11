@@ -19,7 +19,7 @@ function renderSettings() {
   html += `<div class="card-eyebrow">tu</div>
     <div class="set-row" style="cursor:default"><div>
       <div class="set-row-label">${escapeHtml(displayName)}</div>
-      <div class="set-row-sub">${SYNC.householdId ? 'famiglia collegata' : 'nessuna famiglia'}</div>
+      <div class="set-row-sub" id="syncSettingsStatus">${SYNC.householdId ? escapeHtml(syncSettingsText()) : 'nessuna famiglia'}</div>
     </div></div>`;
 
   // Condivisione
@@ -40,7 +40,7 @@ function renderSettings() {
     html += `<button class="set-row" onclick="openEditChild('${child.id}')">
       <div>
         <div class="set-row-label">${escapeHtml(child.name)}</div>
-        <div class="set-row-sub">${shortAge} · nato/a il ${fmtDateShort(parseDateStr(child.birth_date))}</div>
+        <div class="set-row-sub">${shortAge} · ${birthWord(child).toLowerCase()} il ${fmtDateShort(parseDateStr(child.birth_date))}</div>
       </div>
       <span class="set-row-caret">›</span>
     </button>`;

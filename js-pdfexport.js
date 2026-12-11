@@ -48,7 +48,7 @@ async function exportKinPdf() {
   y += 8;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(11);
-  doc.text(child.name + ' · ' + ageStr + ' · nato/a il ' + fmtDateLong(parseDateStr(child.birth_date)), marginX, y);
+  doc.text(child.name + ' · ' + ageStr + ' · ' + birthWord(child).toLowerCase() + ' il ' + fmtDateLong(parseDateStr(child.birth_date)), marginX, y);
   y += 4;
   doc.setFontSize(9);
   doc.setTextColor(120);

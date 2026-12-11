@@ -205,6 +205,55 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
+/* Messaggio con pulsante "Annulla" (resta qualche secondo in più del toast normale) */
+function toastUndo(msg, onUndo) {
+  toast(msg);
+  const el = document.getElementById('toast');
+  const btn = document.createElement('button');
+  btn.className = 'toast-undo';
+  btn.textContent = 'Annulla';
+  btn.onclick = () => {
+    el.classList.remove('show');
+    if (toastTimer) clearTimeout(toastTimer);
+    onUndo();
+  };
+  el.appendChild(btn);
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 5500);
+}
+
+/* Ridisegna le schermate che mostrano eventi */
+function refreshEventViews() {
+  ['renderHome', 'renderTracking', 'renderDiary', 'renderHealth', 'renderSleepPageIfActive'].forEach(fn => {
+    try { if (typeof window[fn] === 'function') window[fn](); } catch (_) {}
+  });
+}
+
+/* Cancella subito un evento e offre "Annulla" per qualche secondo,
+   al posto della vecchia richiesta di conferma. */
+function deleteEventUndoable(id, label) {
+  const ev = DATA.events.find(e => e.id === id);
+  if (!ev) return;
+  DATA.events = DATA.events.filter(e => e.id !== id);
+  saveData();
+  syncDeleteEvent(ev.child_id, id);
+  if (typeof closeSheet === 'function') closeSheet();
+  refreshEventViews();
+  toastUndo(label || 'Cancellato', () => {
+    if (!DATA.events.some(e => e.id === ev.id)) DATA.events.push(ev);
+    saveData();
+    syncPushEvent(ev);
+    refreshEventViews();
+    toast('Ripristinato');
+  });
+}
+
+function birthWord(child) {
+  if (child && child.gender === 'F') return 'Nata';
+  if (child && child.gender === 'M') return 'Nato';
+  return 'Nato/a';
+}
+
 function showConfirm(title, msg, onOk) {
   let ov = document.getElementById('confirmOverlay');
   if (!ov) {

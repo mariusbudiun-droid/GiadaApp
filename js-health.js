@@ -203,15 +203,7 @@ function saveOptionalVaccine(evId) {
 }
 
 function deleteOptionalVaccine(evId) {
-  showConfirm('Cancellare questa dose?', 'L\'azione non si può annullare.', () => {
-    const child = getActiveChild();
-    DATA.events = DATA.events.filter(e => e.id !== evId);
-    saveData();
-    if (child) syncDeleteEvent(child.id, evId);
-    closeSheet();
-    renderHealth();
-    toast('Cancellato');
-  });
+  deleteEventUndoable(evId, 'Dose cancellata');
 }
 
 function openVaccineDetail(vaccineId) {
@@ -329,7 +321,7 @@ function renderAppointmentsSection(child) {
 function renderAppointmentCard(a) {
   const d = new Date(a.ts);
   const dayLabel = fmtDateShort(d);
-  const timeLabel = String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
+  const timeLabel = a.data?.all_day ? 'tutto il giorno' : String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0');
   const title = a.data?.title || 'Appuntamento';
   const location = a.data?.location || '';
   return `<div class="appt-card" onclick="openAppointmentForm('${a.id}')">
@@ -345,10 +337,10 @@ function renderAppointmentCard(a) {
 }
 
 function openAppointmentForm(evId) {
-  const child = getActiveChild();
-  if (!child) return;
   let existing = null;
   if (evId) existing = DATA.events.find(e => e.id === evId);
+  const child = (existing && getChild(existing.child_id)) || getActiveChild();
+  if (!child) return;
 
   document.getElementById('sheetTitle').textContent = existing ? 'Modifica appuntamento' : 'Nuovo appuntamento';
   document.getElementById('sheetSub').textContent = child.name;
@@ -398,7 +390,7 @@ function saveAppointment(evId) {
   if (evId) {
     const ix = DATA.events.findIndex(e => e.id === evId);
     if (ix >= 0) {
-      ev = { ...DATA.events[ix], ts, data: { title, location: location || undefined }, note: note || undefined };
+      ev = { ...DATA.events[ix], ts, data: { ...(DATA.events[ix].data || {}), title, location: location || undefined }, note: note || undefined };
       DATA.events[ix] = ev;
     }
   } else {
@@ -408,20 +400,12 @@ function saveAppointment(evId) {
   saveData();
   if (ev) syncPushEvent(ev);
   closeSheet();
-  renderHealth();
+  refreshEventViews();
   toast('Salvato');
 }
 
 function deleteAppointment(evId) {
-  showConfirm('Cancellare l\'appuntamento?', 'L\'azione non si può annullare.', () => {
-    const child = getActiveChild();
-    DATA.events = DATA.events.filter(e => e.id !== evId);
-    saveData();
-    if (child) syncDeleteEvent(child.id, evId);
-    closeSheet();
-    renderHealth();
-    toast('Cancellato');
-  });
+  deleteEventUndoable(evId, 'Appuntamento cancellato');
 }
 
 /* ============================================================
@@ -538,13 +522,5 @@ function saveMedsEvent(kind, evId) {
 }
 
 function deleteMedsEvent(evId) {
-  showConfirm('Cancellare?', 'L\'azione non si può annullare.', () => {
-    const child = getActiveChild();
-    DATA.events = DATA.events.filter(e => e.id !== evId);
-    saveData();
-    if (child) syncDeleteEvent(child.id, evId);
-    closeSheet();
-    renderHealth();
-    toast('Cancellato');
-  });
+  deleteEventUndoable(evId);
 }
