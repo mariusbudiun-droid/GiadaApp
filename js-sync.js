@@ -180,6 +180,15 @@ async function sendPendingOp(id, op) {
     await supaReq('kin_events?child_id=eq.' + op.child_id + '&local_id=eq.' + encodeURIComponent(id), {
       method: 'DELETE', prefer: 'return=minimal'
     });
+    if (op.kind === 'appointment') {
+      // lo toglie anche dal calendario di MAGS
+      const res = await fetch(SUPA_URL + '/functions/v1/kin-cancella-appuntamento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY },
+        body: JSON.stringify({ child_id: op.child_id, local_id: id })
+      });
+      if (!res.ok) throw new Error('supa ' + res.status + ': cancellazione MAGS');
+    }
   } else {
     const ev = op.ev;
     await supaReq('kin_events?on_conflict=child_id,local_id', {
@@ -231,11 +240,11 @@ async function syncPushEvent(ev) {
   if (SYNC_RECENT[ev.id]) SYNC_RECENT[ev.id].at = Date.now();
 }
 
-async function syncDeleteEvent(childId, localId) {
+async function syncDeleteEvent(childId, localId, kind) {
   SYNC_DELETED[localId] = Date.now();
   delete SYNC_RECENT[localId];
   if (!SYNC.householdId) return;
-  SYNC_PENDING[localId] = { op: 'del', child_id: childId };
+  SYNC_PENDING[localId] = { op: 'del', child_id: childId, kind: kind || null };
   savePending();
   updateSyncIndicator();
   await syncFlush();

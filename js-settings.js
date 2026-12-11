@@ -22,6 +22,8 @@ function renderSettings() {
       <div class="set-row-sub" id="syncSettingsStatus">${SYNC.householdId ? escapeHtml(syncSettingsText()) : 'nessuna famiglia'}</div>
     </div></div>`;
 
+  if (SYNC.householdId && typeof renderPushSettingsRow === 'function') html += renderPushSettingsRow();
+
   // Condivisione
   if (SYNC.householdId) {
     html += `<div class="card-eyebrow eb-spaced">condivisione</div>
