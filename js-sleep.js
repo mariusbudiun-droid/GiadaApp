@@ -665,17 +665,8 @@ function savePutdownEdit() {
 }
 
 function deletePutdown(id) {
-  showConfirm('Cancellare il posamento?', 'L\'azione non si può annullare.', () => {
-    const pd = DATA.events.find(e => e.id === id);
-    if (!pd) return;
-    DATA.events = DATA.events.filter(e => e.id !== id);
-    saveData();
-    syncDeleteEvent(pd.child_id, id);
-    editingPutdownId = null;
-    closeSheet();
-    toast('Cancellato');
-    refreshSleepViews();
-  });
+  editingPutdownId = null;
+  deleteEventUndoable(id);
 }
 
 /* chip generico dentro i form (seleziona e scrive nel campo nascosto) */
@@ -1196,7 +1187,7 @@ function saveSleepForm() {
 }
 
 function deleteSleep(id) {
-  showConfirm('Cancellare questo sonno?', 'L\'azione non si può annullare.', () => {
+  {
     const ev = DATA.events.find(e => e.id === id && e.kind === 'sleep');
     if (!ev) return;
     // I posamenti collegati conservano l'esito già calcolato
@@ -1207,12 +1198,7 @@ function deleteSleep(id) {
         syncPushEvent(pd);
       }
     });
-    DATA.events = DATA.events.filter(e => e.id !== id);
-    saveData();
-    syncDeleteEvent(ev.child_id, id);
     editingSleepId = null;
-    closeSheet();
-    toast('Cancellato');
-    refreshSleepViews();
-  });
+    deleteEventUndoable(id, 'Sonno cancellato');
+  }
 }

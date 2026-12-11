@@ -64,6 +64,18 @@ function renderHome() {
     </div>
     <button class="night-toggle-btn ${isNight?'active':''}" onclick="toggleNightMode()" aria-label="Modalità notte">${isNight ? '☀️' : '🌙'}</button>
   </div>`;
+  html += `<div id="syncPill">${(typeof syncStatusText === 'function' && syncStatusText()) ? `<div class="sync-pill">${SYNC_STATE.offline ? '📴' : '⏳'} ${escapeHtml(syncStatusText())}</div>` : ''}</div>`;
+
+  // REGISTRA — subito a portata di pollice
+  html += `<div class="quick-grid quick-grid-4">
+    <button class="quick-btn" onclick="openQuickGrowth()"><span class="quick-ico">📏</span><span>Crescita</span></button>
+    <button class="quick-btn" onclick="openQuickTemp()"><span class="quick-ico">🌡️</span><span>Febbre</span></button>
+    <button class="quick-btn" onclick="openQuickNote()"><span class="quick-ico">📝</span><span>Nota</span></button>
+    <button class="quick-btn" onclick="openAppointmentForm()"><span class="quick-ico">📅</span><span>Appuntamento</span></button>
+  </div>`;
+
+  // IN ARRIVO E ULTIME NOVITÀ
+  html += renderHomeUpcoming(child, now);
 
   // ANNIVERSARIO DI OGGI (se capita)
   const anniversary = (typeof checkAnniversaryToday === 'function') ? checkAnniversaryToday(child) : null;
@@ -87,7 +99,7 @@ function renderHome() {
       </div>
       <div class="age-corrected-hint">Fino ai 2 anni i pediatri usano l'età corretta per i prematuri.</div>
     ` : ''}
-    <div class="age-birth-hint">Nato/a il ${fmtDateLong(parseDateStr(child.birth_date))}</div>
+    <div class="age-birth-hint">${birthWord(child)} il ${fmtDateLong(parseDateStr(child.birth_date))}</div>
   </div>`;
 
   // IN QUESTO PERIODO — sezione primaria: cosa aspettarti, perché, cosa fare
@@ -101,13 +113,6 @@ function renderHome() {
     html += `<div class="empty-card"><div class="empty-text">I contenuti su questa fascia d'età arriveranno presto.</div></div>`;
   }
 
-  // REGISTRA — sezione secondaria, di supporto
-  html += `<div class="card-eyebrow eb-spaced">registra rapidamente</div>`;
-  html += `<div class="quick-grid quick-grid-3 quick-grid-secondary">
-    <button class="quick-btn" onclick="openQuickGrowth()"><span class="quick-ico">📏</span><span>Crescita</span></button>
-    <button class="quick-btn" onclick="openQuickTemp()"><span class="quick-ico">🌡️</span><span>Febbre</span></button>
-    <button class="quick-btn" onclick="openQuickNote()"><span class="quick-ico">📝</span><span>Nota</span></button>
-  </div>`;
 
   c.innerHTML = html;
 }
@@ -175,4 +180,110 @@ function setAgeMode(m) {
 function setCorrectedMode(v) {
   currentAgeShowCorrected = v;
   renderHome();
+}
+
+/* ---------- IN ARRIVO (appuntamenti di tutti i figli) + ULTIME NOVITÀ ---------- */
+function homeDayLabel(ts, now) {
+  const day = dateOf(ts);
+  if (day === dateOf(now.getTime())) return 'oggi';
+  const t = new Date(now); t.setDate(t.getDate() + 1);
+  if (day === dateOf(t.getTime())) return 'domani';
+  t.setDate(t.getDate() + 1);
+  if (day === dateOf(t.getTime())) return 'dopodomani';
+  const G = ['dom', 'lun', 'mar', 'mer', 'gio', 'ven', 'sab'];
+  const d = new Date(ts);
+  return G[d.getDay()] + ' ' + fmtDateShort(d);
+}
+
+function renderHomeUpcoming(child, now) {
+  const nowMs = now.getTime();
+  const startToday = new Date(now); startToday.setHours(0, 0, 0, 0);
+  const manyKids = DATA.children.length > 1;
+  // restano in Home fino al loro orario (quelli "tutto il giorno" fino a fine giornata)
+  const appts = DATA.events
+    .filter(e => e.kind === 'appointment' && getChild(e.child_id))
+    .filter(e => e.data?.all_day ? e.ts >= startToday.getTime() : e.ts >= nowMs - 30 * 60000)
+    .sort((a, b) => a.ts - b.ts);
+
+  const rows = [];
+  appts.forEach(a => {
+    const who = manyKids ? getChild(a.child_id).name : '';
+    const when = homeDayLabel(a.ts, now) + (a.data?.all_day ? '' : ' · ' + fmtTime(a.ts));
+    const soon = a.ts - nowMs < 2 * 86400000;
+    rows.push(`<button class="home-up-row ${soon ? 'soon' : ''}" onclick="openAppointmentForm('${a.id}')">
+      <span class="home-up-ico">📅</span>
+      <span class="home-up-body">
+        <span class="home-up-title">${escapeHtml(a.data?.title || 'Appuntamento')}</span>
+        <span class="home-up-sub">${escapeHtml(when)}${who ? ' · ' + escapeHtml(who) : ''}${a.data?.location ? ' · ' + escapeHtml(a.data.location) : ''}</span>
+      </span>
+    </button>`);
+  });
+
+  // Prossimo vaccino: solo se i vaccini di questo figlio sono già seguiti in Kin
+  if (typeof sortedVaccineSchedule === 'function') {
+    const sched = sortedVaccineSchedule();
+    const st = v => vaccineStatusForChild(child.id, v.id);
+    if (sched.some(v => st(v).status === 'done')) {
+      const planned = sched.map(v => ({ v, s: st(v) })).filter(x => x.s.status === 'scheduled' && x.s.event && x.s.event.ts >= startToday.getTime());
+      let next = null, label = '';
+      if (planned.length) {
+        planned.sort((a, b) => a.s.event.ts - b.s.event.ts);
+        next = planned[0].v; label = 'programmato ' + homeDayLabel(planned[0].s.event.ts, now);
+      } else {
+        const todo = sched.filter(v => st(v).status !== 'done' && st(v).status !== 'scheduled')
+          .map(v => ({ v, d: suggestedVaccineDate(child, v) }))
+          .filter(x => x.d.getTime() >= startToday.getTime() && x.d.getTime() - nowMs < 60 * 86400000)
+          .sort((a, b) => a.d - b.d);
+        if (todo.length) { next = todo[0].v; label = 'previsto dal ' + fmtDateShort(todo[0].d); }
+      }
+      if (next) {
+        rows.push(`<button class="home-up-row" onclick="goToHealthTab('vaccini')">
+          <span class="home-up-ico">💉</span>
+          <span class="home-up-body">
+            <span class="home-up-title">${escapeHtml(next.name)}</span>
+            <span class="home-up-sub">${escapeHtml(label)}${manyKids ? ' · ' + escapeHtml(child.name) : ''}</span>
+          </span>
+        </button>`);
+      }
+    }
+  }
+
+  // Ultime registrazioni del figlio attivo
+  const evs = eventsForChild(child.id);
+  const lastFever = evs.filter(e => e.kind === 'temperature').sort((a, b) => b.ts - a.ts)[0];
+  if (lastFever && nowMs - lastFever.ts < 3 * 86400000) {
+    const v = String(lastFever.data?.value_c ?? '').replace('.', ',');
+    rows.push(`<button class="home-up-row" onclick="openEventForm('temperature', '${lastFever.id}')">
+      <span class="home-up-ico">🌡️</span>
+      <span class="home-up-body">
+        <span class="home-up-title">Ultima febbre: ${escapeHtml(v)}°C</span>
+        <span class="home-up-sub">${dateOf(lastFever.ts) === dateOf(nowMs) ? 'oggi' : dateOf(lastFever.ts) === dateOf(nowMs - 86400000) ? 'ieri' : fmtDateShort(new Date(lastFever.ts))} · ${fmtTime(lastFever.ts)}</span>
+      </span>
+    </button>`);
+  }
+  const lastGrowth = evs.filter(e => e.kind === 'growth').sort((a, b) => b.ts - a.ts)[0];
+  if (lastGrowth) {
+    const p = [];
+    const n = x => String(x).replace('.', ',');
+    if (lastGrowth.data?.weight_kg) p.push(n(lastGrowth.data.weight_kg) + ' kg');
+    if (lastGrowth.data?.height_cm) p.push(n(lastGrowth.data.height_cm) + ' cm');
+    const days = Math.floor((startToday.getTime() - parseDateStr(dateOf(lastGrowth.ts)).getTime()) / 86400000);
+    const ago = days <= 0 ? 'oggi' : days === 1 ? 'ieri' : days < 60 ? days + ' giorni fa' : 'il ' + fmtDateShort(new Date(lastGrowth.ts));
+    rows.push(`<button class="home-up-row" onclick="goToHealthTab('crescita')">
+      <span class="home-up-ico">📏</span>
+      <span class="home-up-body">
+        <span class="home-up-title">Ultima misura: ${escapeHtml(p.join(' · ') || '—')}</span>
+        <span class="home-up-sub">${escapeHtml(ago)}</span>
+      </span>
+    </button>`);
+  }
+
+  if (!rows.length) return '';
+  return `<div class="card-eyebrow eb-spaced">in arrivo e ultime novità</div>
+    <div class="home-up-card">${rows.join('')}</div>`;
+}
+
+function goToHealthTab(tab) {
+  if (typeof currentHealthTab !== 'undefined') currentHealthTab = tab;
+  goTo('salute');
 }

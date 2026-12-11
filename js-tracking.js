@@ -171,19 +171,8 @@ function saveEvent(kind) {
 }
 
 function deleteEvent(id) {
-  showConfirm('Cancellare?', 'L\'azione non si può annullare.', () => {
-    const ev = DATA.events.find(e => e.id === id);
-    if (!ev) return;
-    DATA.events = DATA.events.filter(e => e.id !== id);
-    saveData();
-    syncDeleteEvent(ev.child_id, id);
-    editingEventId = null;
-    closeSheet();
-    toast('Cancellato');
-    if (typeof renderHome === 'function') renderHome();
-    if (typeof renderTracking === 'function') renderTracking();
-    if (typeof renderDiary === 'function') renderDiary();
-  });
+  editingEventId = null;
+  deleteEventUndoable(id);
 }
 
 /* ---------- RENDER TRACKING TAB ---------- */
@@ -199,7 +188,7 @@ function renderTracking() {
   let html = '';
   html += renderChildSwitcher();
   html += `<div class="hdr-block">
-    <div class="hdr-eyebrow">tracking</div>
+    <div class="hdr-eyebrow">registro</div>
     <h1 class="hdr-title">${escapeHtml(child.name)}</h1>
   </div>`;
 

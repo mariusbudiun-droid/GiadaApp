@@ -200,13 +200,5 @@ function saveCustomFirst(evId) {
 }
 
 function deleteCustomFirst(evId) {
-  showConfirm('Cancellare?', 'L\'azione non si può annullare.', () => {
-    const child = getActiveChild();
-    DATA.events = DATA.events.filter(e => e.id !== evId);
-    saveData();
-    if (child) syncDeleteEvent(child.id, evId);
-    closeSheet();
-    renderHealth();
-    toast('Cancellato');
-  });
+  deleteEventUndoable(evId);
 }

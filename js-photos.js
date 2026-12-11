@@ -127,15 +127,7 @@ function savePhoto(evId) {
 }
 
 function deletePhoto(evId) {
-  showConfirm('Cancellare questa foto?', 'L\'azione non si può annullare.', () => {
-    const child = getActiveChild();
-    DATA.events = DATA.events.filter(e => e.id !== evId);
-    saveData();
-    if (child) syncDeleteEvent(child.id, evId);
-    closeSheet();
-    toast('Cancellata');
-    if (typeof renderDiary === 'function') renderDiary();
-  });
+  deleteEventUndoable(evId, 'Foto cancellata');
 }
 
 /* ---------- VISUALIZZAZIONE A SCHERMO INTERO ---------- */

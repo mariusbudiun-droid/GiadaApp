@@ -159,26 +159,75 @@ const SYNC_GRACE_MS = 20000;
 const SYNC_RECENT = {};    // id -> { ev, at }
 const SYNC_DELETED = {};   // id -> at
 
+/* ---------- CODA DELLE MODIFICHE DA INVIARE ----------
+   Ogni modifica resta in coda (salvata sul telefono) finché il server non
+   conferma. Così nulla si perde se manca la rete: si riprova da soli. */
+const SYNC_PENDING_KEY = 'kin_sync_pending_v1';
+let SYNC_PENDING = (() => {
+  try { return JSON.parse(localStorage.getItem(SYNC_PENDING_KEY) || '{}') || {}; } catch (_) { return {}; }
+})();
+const SYNC_STATE = { lastOkAt: null, offline: false, flushing: false, again: false };
+
+function savePending() {
+  try { localStorage.setItem(SYNC_PENDING_KEY, JSON.stringify(SYNC_PENDING)); } catch (_) {}
+}
+function syncPendingCount() { return Object.keys(SYNC_PENDING).length; }
+
+function isNetworkError(e) { return !(e && String(e.message || '').startsWith('supa ')); }
+
+async function sendPendingOp(id, op) {
+  if (op.op === 'del') {
+    await supaReq('kin_events?child_id=eq.' + op.child_id + '&local_id=eq.' + encodeURIComponent(id), {
+      method: 'DELETE', prefer: 'return=minimal'
+    });
+  } else {
+    const ev = op.ev;
+    await supaReq('kin_events?on_conflict=child_id,local_id', {
+      method: 'POST',
+      body: {
+        child_id: ev.child_id, local_id: ev.id, kind: ev.kind, ts: ev.ts,
+        data: ev.data || {}, note: ev.note || null, updated_at: new Date().toISOString()
+      },
+      prefer: 'resolution=merge-duplicates,return=minimal'
+    });
+  }
+}
+
+async function syncFlush() {
+  if (!SYNC.householdId) return;
+  if (SYNC_STATE.flushing) { SYNC_STATE.again = true; return; }
+  SYNC_STATE.flushing = true;
+  try {
+    do {
+      SYNC_STATE.again = false;
+      for (const id of Object.keys(SYNC_PENDING)) {
+        const op = SYNC_PENDING[id];
+        try {
+          await sendPendingOp(id, op);
+          if (SYNC_PENDING[id] === op) { delete SYNC_PENDING[id]; savePending(); }
+          SYNC_STATE.offline = false;
+          SYNC_STATE.lastOkAt = Date.now();
+        } catch (e) {
+          console.warn('sync', e);
+          if (isNetworkError(e)) { SYNC_STATE.offline = true; SYNC_STATE.again = false; break; }
+          // errore del server su questa voce: la lascio in coda e passo alle altre
+        }
+      }
+    } while (SYNC_STATE.again);
+  } finally {
+    SYNC_STATE.flushing = false;
+    updateSyncIndicator();
+  }
+}
+
 async function syncPushEvent(ev) {
   SYNC_RECENT[ev.id] = { ev, at: Date.now() };
   delete SYNC_DELETED[ev.id];
   if (!SYNC.householdId) return;
-  const body = {
-    child_id: ev.child_id,
-    local_id: ev.id,
-    kind: ev.kind,
-    ts: ev.ts,
-    data: ev.data || {},
-    note: ev.note || null,
-    updated_at: new Date().toISOString()
-  };
-  try {
-    await supaReq('kin_events?on_conflict=child_id,local_id', {
-      method: 'POST',
-      body,
-      prefer: 'resolution=merge-duplicates,return=minimal'
-    });
-  } catch(e) { console.warn('push event', e); }
+  SYNC_PENDING[ev.id] = { op: 'up', ev };
+  savePending();
+  updateSyncIndicator();
+  await syncFlush();
   if (SYNC_RECENT[ev.id]) SYNC_RECENT[ev.id].at = Date.now();
 }
 
@@ -186,13 +235,41 @@ async function syncDeleteEvent(childId, localId) {
   SYNC_DELETED[localId] = Date.now();
   delete SYNC_RECENT[localId];
   if (!SYNC.householdId) return;
-  try {
-    await supaReq('kin_events?child_id=eq.' + childId + '&local_id=eq.' + encodeURIComponent(localId), {
-      method: 'DELETE', prefer: 'return=minimal'
-    });
-  } catch(e) { console.warn('delete event', e); }
+  SYNC_PENDING[localId] = { op: 'del', child_id: childId };
+  savePending();
+  updateSyncIndicator();
+  await syncFlush();
   SYNC_DELETED[localId] = Date.now();
 }
+
+/* Testo breve sullo stato della sincronizzazione ('' se è tutto a posto) */
+function syncStatusText() {
+  if (!SYNC.householdId) return '';
+  const n = syncPendingCount();
+  if (SYNC_STATE.offline) {
+    return n > 0
+      ? `Senza rete: ${n === 1 ? '1 modifica resta' : n + ' modifiche restano'} sul telefono e ${n === 1 ? 'parte' : 'partono'} appena torna la connessione`
+      : 'Senza rete: vedi i dati salvati sul telefono';
+  }
+  if (n > 0) return `Invio ${n === 1 ? '1 modifica' : n + ' modifiche'} in corso…`;
+  return '';
+}
+function updateSyncIndicator() {
+  const el = document.getElementById('syncPill');
+  if (!el) return;
+  const t = syncStatusText();
+  el.innerHTML = t ? `<div class="sync-pill">${SYNC_STATE.offline ? '📴' : '⏳'} ${escapeHtml(t)}</div>` : '';
+  const st = document.getElementById('syncSettingsStatus');
+  if (st) st.textContent = syncSettingsText();
+}
+function syncSettingsText() {
+  const t = syncStatusText();
+  if (t) return t;
+  return SYNC_STATE.lastOkAt ? 'sincronizzato alle ' + fmtTime(SYNC_STATE.lastOkAt) : 'famiglia collegata';
+}
+
+window.addEventListener('online', () => { syncFlush().then(() => syncPullAll()); });
+window.addEventListener('offline', () => { SYNC_STATE.offline = true; updateSyncIndicator(); });
 
 /* ---------- PULL ---------- */
 async function syncPullAll() {
@@ -200,6 +277,7 @@ async function syncPullAll() {
   if (syncIsPulling) return;
   syncIsPulling = true;
   try {
+    await syncFlush();
     const children = await supaReq('kin_children?household_id=eq.' + SYNC.householdId + '&select=*&order=ord.asc');
     const childIds = (children || []).map(c => c.id);
     let events = [];
@@ -235,7 +313,16 @@ async function syncPullAll() {
       if (i >= 0) merged[i] = r.ev; else merged.push(r.ev);
     });
     Object.keys(SYNC_DELETED).forEach(id => { if (nowMs - SYNC_DELETED[id] > SYNC_GRACE_MS) delete SYNC_DELETED[id]; });
+    // Le modifiche non ancora confermate dal server vincono su quello che arriva
+    Object.keys(SYNC_PENDING).forEach(id => {
+      const op = SYNC_PENDING[id];
+      const i = merged.findIndex(e => e.id === id);
+      if (op.op === 'del') { if (i >= 0) merged.splice(i, 1); }
+      else if (i >= 0) merged[i] = op.ev; else merged.push(op.ev);
+    });
     DATA.events = merged;
+    SYNC_STATE.offline = false;
+    SYNC_STATE.lastOkAt = Date.now();
     saveData();
 
     // Refresh UI
@@ -245,8 +332,10 @@ async function syncPullAll() {
     try { if (typeof renderSleepPageIfActive === 'function') renderSleepPageIfActive(); } catch(_){}
   } catch(e) {
     console.warn('pull', e);
+    if (isNetworkError(e)) SYNC_STATE.offline = true;
   } finally {
     syncIsPulling = false;
+    updateSyncIndicator();
   }
 }
 
