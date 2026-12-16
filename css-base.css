@@ -1631,3 +1631,110 @@ textarea.ev-input { resize: vertical; min-height: 60px; font-size: 15px; }
 .push-hint-actions { display: flex; gap: 6px; flex: none; }
 .push-hint-btn { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 7px 12px; font: inherit; font-weight: 700; }
 .push-hint-no { background: none; border: 0; color: var(--text-medium); font: inherit; padding: 7px 4px; }
+
+/* ============== v0.7.0: Home (dati in cima, tappe), Sonno (posa, mattino), grafici ============== */
+.age-stats {
+  display: flex; gap: 8px; width: 100%;
+  margin-top: 12px; padding: 0;
+  background: transparent; border: none; text-align: left;
+}
+.age-stat {
+  flex: 1; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 12px; padding: 8px 10px;
+}
+.age-stat b { font-family: var(--mono); font-size: 14px; color: var(--text-dark); font-weight: 600; }
+.age-stat small { font-size: 10.5px; color: var(--text-light); }
+
+.ms-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 16px; padding: 6px 14px 12px; margin-bottom: 10px;
+  box-shadow: var(--shadow);
+}
+.ms-group-head {
+  font-family: var(--serif); font-style: italic; font-size: 13px;
+  color: var(--accent-dark); margin: 10px 0 4px;
+}
+.ms-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid var(--border);
+}
+.ms-group .ms-row:last-child { border-bottom: none; }
+.ms-area { grid-column: 1; font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-light); }
+.ms-text { grid-column: 1; font-size: 14px; color: var(--text-dark); line-height: 1.35; }
+.ms-row .ms-done { grid-column: 2; grid-row: 1 / span 2; }
+.ms-done {
+  background: var(--accent-soft); color: var(--accent-dark);
+  border: 1px solid var(--accent); border-radius: 999px;
+  padding: 7px 14px; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.ms-done:active { background: var(--accent); color: #fff; }
+.ms-src { font-size: 11px; color: var(--text-light); line-height: 1.45; margin-top: 10px; }
+.ms-src a { color: var(--accent-dark); }
+.phase-card.has-done { cursor: pointer; }
+.phase-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
+
+.invite-card {
+  background: var(--accent-soft); border: 1px dashed var(--accent);
+  border-radius: 14px; padding: 14px 16px; margin: 4px 0 12px;
+  font-size: 14px; color: var(--text-dark); line-height: 1.45;
+}
+.invite-card b { font-family: var(--serif); font-size: 15px; display: block; margin-bottom: 4px; }
+
+/* Sonno: avviso «posalo» e pulsante grande «Posato» */
+.sl-posa {
+  margin: 12px 0 4px; padding: 12px 14px; border-radius: 14px;
+  background: var(--sl-glass, rgba(0,0,0,0.04)); border: 1px solid var(--sl-glass-line, var(--border));
+  font-size: 14px; line-height: 1.4;
+}
+.sl-hero.nap .sl-posa { background: var(--accent-soft); border-color: var(--accent); color: var(--text-dark); }
+.sl-posa.ready { border-width: 2px; }
+.sl-posa .sl-posa-t { font-weight: 600; }
+.sl-posa .sl-posa-s { font-size: 12px; opacity: 0.8; margin-top: 3px; }
+.sl-main.posato {
+  font-size: 20px; min-height: 72px; margin-top: 12px;
+}
+.sl-sub-link { display: block; margin: 6px auto 0; background: none; border: none; color: inherit; opacity: 0.75; font-size: 13px; text-decoration: underline; }
+
+/* Sonno: domanda del mattino */
+.sl-morning {
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 16px;
+  padding: 14px 16px; margin-bottom: 14px; box-shadow: var(--shadow);
+}
+.sl-morning-t { font-family: var(--serif); font-size: 16px; font-weight: 600; color: var(--text-dark); }
+.sl-morning-s { font-size: 12px; color: var(--text-medium); margin: 2px 0 10px; }
+.sl-morning .ev-label { margin-top: 10px; }
+.sl-morning .ev-choice-btn.selected { background: var(--accent); color: #fff; border-color: var(--accent); }
+.sl-morning-actions { display: flex; gap: 10px; margin-top: 12px; }
+.sl-morning-actions button { flex: 1; }
+.sl-skip { background: transparent; border: 1px solid var(--border); border-radius: 12px; padding: 11px; color: var(--text-medium); font-size: 14px; }
+
+/* Grafici di crescita: periodo e vista grande */
+.growth-period {
+  display: flex; gap: 6px; overflow-x: auto; margin: 4px 0 8px; padding-bottom: 2px;
+}
+.growth-period button {
+  flex: 0 0 auto; background: var(--paper); border: 1px solid var(--border);
+  border-radius: 999px; padding: 6px 12px; font-size: 12px; color: var(--text-medium);
+}
+.growth-period button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.growth-chart-card.tappable { cursor: zoom-in; position: relative; }
+.growth-zoom-hint { position: absolute; top: 8px; right: 10px; font-size: 11px; color: var(--text-light); }
+.growth-full {
+  position: fixed; inset: 0; z-index: 400; background: var(--bg);
+  display: none; flex-direction: column;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 12px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  overflow-y: auto;
+}
+.growth-full.open { display: flex; }
+.growth-full-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.growth-full-title { font-family: var(--serif); font-size: 18px; font-weight: 600; color: var(--text-dark); }
+.growth-full .growth-chart-card { margin: 0; }
+.growth-full .growth-svg { width: 100%; height: auto; }
+.growth-full .growth-tabs { margin-bottom: 6px; }
+.log-add-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.log-add-row .add-growth-btn { padding: 11px 6px; font-size: 13px; }
+.sl-posa, .sl-sub-link { position: relative; z-index: 1; }
+.sl-hero.night .sl-main.posato { background: var(--accent); color: #fff; }
+.sl-hero.night .sl-posa { color: var(--sl-night-text); }
+.ms-more { display: block; width: 100%; background: none; border: none; text-align: left; padding: 8px 0 2px; font-size: 13px; color: var(--accent-dark); font-family: var(--serif); font-style: italic; }

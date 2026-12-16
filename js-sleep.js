@@ -157,7 +157,11 @@ function sleepNetMin(e, from, to, now) {
   const s = Math.max(e.ts, from);
   const t = Math.min(en != null ? en : now, to, now);
   if (t <= s) return 0;
-  return Math.max(0, (t - s) / MIN_MS - pauseMinIn(e, s, t, now));
+  let net = (t - s) / MIN_MS - pauseMinIn(e, s, t, now);
+  // veglia notturna detta la mattina (senza orari): la tolgo in proporzione
+  const mo = (typeof morningAwakeMin === 'function') ? morningAwakeMin(e) : 0;
+  if (mo && en != null && en > e.ts) net -= mo * ((t - s) / (en - e.ts));
+  return Math.max(0, net);
 }
 
 function currentSleep(childId) {
@@ -223,6 +227,11 @@ function sleepTotals(childId, now) {
       if (p.s >= from && p.s <= now) T[k].pauseN++;
     });
     T[k].pauseMin += pauseMinIn(e, from, now, now);
+    const mo = e.data && e.data.morning;
+    if (mo && !sessionPauses(e).length && en != null && en >= from) {
+      if (mo.wakes) T[k].pauseN += Number(mo.wakes) || 0;
+      if (mo.awake_min) T[k].pauseMin += Number(mo.awake_min) || 0;
+    }
   });
   return { nap: T.nap, night: T.night, total: T.nap.min + T.night.min, complete: isFinite(firstTs) && (now - firstTs) >= DAY_MS };
 }
@@ -1201,4 +1210,193 @@ function deleteSleep(id) {
     editingSleepId = null;
     deleteEventUndoable(id, 'Sonno cancellato');
   }
+}
+
+/* =========================================================
+   v0.7.0 · POSA, «POSATO» RAPIDO, DOMANDA DEL MATTINO, ORA DI DORMIRE
+   ========================================================= */
+
+/* Quando provare a posarlo: dopo circa 20 minuti dall'addormentamento entra nel sonno
+   profondo (segno: braccia e mani molli, respiro regolare).
+   Fonti: Dr. Sears, «8 Infant Sleep Facts» (askdrsears.com): «dopo 20 minuti o più»
+   entra gradualmente nel sonno profondo; Ohmura et al., Current Biology 2022 (RIKEN):
+   camminare almeno 5 minuti e poi restare seduti con lui in braccio 5-8 minuti prima
+   di posarlo. Indicativo: ogni bambino è diverso. */
+const POSA_AFTER_MIN = 20;
+const HELD_PLACES = ['arms', 'carrier'];
+
+function posaState(cur, now) {
+  if (!cur || openPauseOf(cur) || !HELD_PLACES.includes(currentPlaceOf(cur))) return null;
+  const since = asleepSince(cur, now);
+  const min = (now - since) / MIN_MS;
+  return { since, min, ready: min >= POSA_AFTER_MIN };
+}
+function posaTexts(st, isNight) {
+  if (!st) return { t: '', s: '' };
+  if (st.ready) return {
+    t: '💡 Potresti provare a posarlo adesso',
+    s: 'Dorme da ' + fmtDur(st.min) + ': guarda se braccia e mani sono molli e il respiro è regolare. Prima di posarlo, qualche minuto seduto con lui in braccio aiuta.'
+  };
+  const left = Math.max(1, Math.ceil(POSA_AFTER_MIN - st.min));
+  return { t: 'Tra circa ' + left + ' min potresti provare a posarlo', s: 'Il sonno profondo arriva di solito dopo una ventina di minuti.' };
+}
+
+/* «Posato» con un tocco (di notte): nel lettino, con Annulla */
+function quickPutdown(place) {
+  const child = getActiveChild();
+  if (!child) return;
+  const cur = currentSleep(child.id);
+  if (!cur) return;
+  place = place || 'crib';
+  const before = JSON.parse(JSON.stringify(cur.data));
+  const now = Date.now();
+  const pd = {
+    id: uid(), child_id: child.id, kind: 'putdown', ts: now,
+    data: { sleep_id: cur.id, after_min: Math.max(0, Math.round((now - asleepSince(cur, now)) / MIN_MS)), place, result: null }
+  };
+  DATA.events.push(pd);
+  movePlace(cur, place, now);
+  saveData();
+  syncPushEvent(pd);
+  syncPushEvent(cur);
+  refreshSleepViews();
+  toastUndo('Posato alle ' + fmtTime(now), () => {
+    DATA.events = DATA.events.filter(e => e.id !== pd.id);
+    cur.data = before;
+    saveData();
+    syncDeleteEvent(pd.child_id, pd.id, pd.kind);
+    syncPushEvent(cur);
+    refreshSleepViews();
+  });
+}
+
+/* ---------- DOMANDA DEL MATTINO (si può saltare) ---------- */
+
+/* La notte appena finita, se merita la domanda: finita nelle ultime 6 ore, senza risposta. */
+function morningNightFor(child, now) {
+  if (currentSleep(child.id)) return null;
+  const last = lastClosedSleep(child.id);
+  if (!last || sleepType(last) !== 'night') return null;
+  const en = sleepEndTs(last);
+  if (now - en > 6 * HOUR_MS || en - last.ts < 3 * HOUR_MS) return null;
+  if (last.data.morning) return null;
+  const allHeld = sessionPlaces(last).every(x => HELD_PLACES.includes(x.place));
+  const noPauses = !sessionPauses(last).length;
+  if (!noPauses && !allHeld) return null;   // risvegli già segnati durante la notte e posato: niente da chiedere
+  return { ev: last, askWakes: noPauses, askPut: allHeld };
+}
+
+/* Orario proposto per «a che ora l'hai posato?»: l'ora mediana a cui l'avete posato
+   nelle notti passate (se ce ne sono), altrimenti 20 minuti dopo l'addormentamento. */
+function proposedPutdownTs(child, night) {
+  const en = sleepEndTs(night);
+  const past = putdownsFor(child.id).map(pd => {
+    const s = DATA.events.find(e => e.id === pd.data.sleep_id && e.kind === 'sleep');
+    return s && sleepType(s) === 'night' && s.id !== night.id ? (pd.ts - s.ts) / MIN_MS : null;
+  }).filter(x => x != null && x > 0 && x < 360);
+  const afterMin = past.length >= 2 ? Math.round(median(past) / 5) * 5 : POSA_AFTER_MIN;
+  return Math.min(en - 10 * MIN_MS, night.ts + afterMin * MIN_MS);
+}
+
+window.__morning = window.__morning || {};
+function setMorning(k, v) {
+  window.__morning[k] = v;
+  document.querySelectorAll('.sl-morning .ev-choice-btn[data-k="' + k + '"]').forEach(b => b.classList.toggle('selected', String(b.dataset.v) === String(v)));
+}
+
+function renderMorningCard(child, now) {
+  const q = morningNightFor(child, now);
+  if (!q) return '';
+  const night = q.ev;
+  const m = window.__morning.id === night.id ? window.__morning : (window.__morning = { id: night.id });
+  const chip = (k, v, label) => `<button type="button" class="ev-choice-btn ${String(m[k]) === String(v) ? 'selected' : ''}" data-k="${k}" data-v="${v}" onclick="setMorning('${k}', ${typeof v === 'number' ? v : `'${v}'`})">${label}</button>`;
+  let h = `<div class="sl-morning">
+    <div class="sl-morning-t">🌅 Com'è andata stanotte?</div>
+    <div class="sl-morning-s">${fmtTime(night.ts)} → ${fmtTime(sleepEndTs(night))}. Rispondi solo se te lo ricordi: puoi saltare.</div>`;
+  if (q.askWakes) {
+    h += `<label class="ev-label">Quante volte si è svegliato?</label>
+      <div class="ev-choice">${[0, 1, 2, 3, 4, 5].map(n => chip('wakes', n, n === 5 ? '5+' : String(n))).join('')}</div>
+      <label class="ev-label">Sveglio in tutto, più o meno</label>
+      <div class="ev-choice">${[5, 15, 30, 45, 60, 90, 120].map(n => chip('awake', n, n < 60 ? n + ' min' : fmtDur(n))).join('')}</div>`;
+  }
+  if (q.askPut) {
+    const prop = m.putTs || proposedPutdownTs(child, night);
+    m.putTs = prop;
+    h += `<label class="ev-label">Risulta tutta la notte in braccio. A che ora l'hai posato?</label>
+      <div class="ev-choice">
+        ${chip('put', 'yes', 'Alle ' + fmtTime(prop))}
+        ${chip('put', 'other', 'Altro orario')}
+        ${chip('put', 'no', 'Non l\'ho posato')}
+      </div>
+      <input type="time" id="mnPutT" class="ev-input" style="margin-top:8px" value="${fmtTime(prop)}" onfocus="setMorning('put','other')">`;
+  }
+  h += `<div class="sl-morning-actions">
+      <button class="sl-skip" onclick="saveMorning('${night.id}', true)">Salta</button>
+      <button class="ev-save" onclick="saveMorning('${night.id}', false)">Salva</button>
+    </div>
+  </div>`;
+  return h;
+}
+
+function saveMorning(nightId, skip) {
+  const night = DATA.events.find(e => e.id === nightId && e.kind === 'sleep');
+  if (!night) return;
+  const m = window.__morning.id === nightId ? window.__morning : {};
+  const morning = { at: Date.now() };
+  if (skip) morning.skipped = true;
+  else {
+    if (m.wakes != null) morning.wakes = Number(m.wakes);
+    if (m.awake != null) morning.awake_min = Number(m.awake);
+    if (m.put === 'yes' || m.put === 'other') {
+      let ts = m.putTs;
+      if (m.put === 'other') {
+        const t = (document.getElementById('mnPutT')?.value || '').split(':');
+        if (t.length === 2) {
+          const d = new Date(night.ts); d.setHours(+t[0], +t[1], 0, 0);
+          if (d.getTime() < night.ts) d.setDate(d.getDate() + 1);
+          ts = d.getTime();
+        }
+      }
+      const en = sleepEndTs(night);
+      if (ts > night.ts && ts < en) {
+        const pd = {
+          id: uid(), child_id: night.child_id, kind: 'putdown', ts,
+          data: { sleep_id: night.id, after_min: Math.max(0, Math.round((ts - asleepSince(night, ts)) / MIN_MS)), place: 'crib', result: 'stayed', from_morning: true }
+        };
+        DATA.events.push(pd);
+        movePlace(night, 'crib', ts);
+        syncPushEvent(pd);
+        morning.put_ts = ts;
+      } else if (m.put) { toast('L\'orario deve stare dentro la notte'); return; }
+    } else if (m.put === 'no') morning.held_all_night = true;
+  }
+  night.data = Object.assign({}, night.data, { morning });
+  saveData();
+  syncPushEvent(night);
+  window.__morning = {};
+  toast(skip ? 'Ok, saltato' : 'Grazie, segnato');
+  refreshSleepViews();
+}
+
+/* Minuti di veglia notturna detti la mattina (solo se durante la notte non ci sono pause) */
+function morningAwakeMin(e) {
+  const mo = e && e.data && e.data.morning;
+  if (!mo || mo.awake_min == null || sessionPauses(e).length) return 0;
+  return Number(mo.awake_min) || 0;
+}
+
+/* ---------- ORA DI DORMIRE: la salvo sul risveglio, la notifica parte dal server ---------- */
+function stampNextDue(child) {
+  if (!child || !sleepEligible(child) || currentSleep(child.id)) return;
+  const last = lastClosedSleep(child.id);
+  if (!last) return;
+  const now = Date.now();
+  const pred = predictNextSleep(child, now);
+  const due = pred.kind === 'ok' && pred.start > now - 5 * MIN_MS ? Math.round(pred.start / MIN_MS) * MIN_MS : null;
+  const old = last.data.next_due != null ? Number(last.data.next_due) : null;
+  if (due == null && old != null && old <= now) return;   // già scattata: la lascio com'è
+  if (due === old || (due != null && old != null && Math.abs(due - old) < 2 * MIN_MS)) return;
+  last.data = Object.assign({}, last.data, { next_due: due, next_due_end: due != null ? Math.round(pred.end / MIN_MS) * MIN_MS : null });
+  saveData();
+  syncPushEvent(last);
 }

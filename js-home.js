@@ -49,7 +49,7 @@ function renderHome() {
   // SWITCHER FIGLIO
   html += renderChildSwitcher();
 
-  // GREETING + toggle notte rapido
+  // IN CIMA: chi è, quanti anni ha e i dati principali
   const greetName = SYNC.profile?.display_name || '';
   const hour = now.getHours();
   let greet = 'buongiorno';
@@ -66,24 +66,12 @@ function renderHome() {
   </div>`;
   html += `<div id="syncPill">${(typeof syncStatusText === 'function' && syncStatusText()) ? `<div class="sync-pill">${SYNC_STATE.offline ? '📴' : '⏳'} ${escapeHtml(syncStatusText())}</div>` : ''}</div>`;
 
-  // REGISTRA — subito a portata di pollice
-  html += `<div class="quick-grid quick-grid-4">
-    <button class="quick-btn" onclick="openQuickGrowth()"><span class="quick-ico">📏</span><span>Crescita</span></button>
-    <button class="quick-btn" onclick="openQuickTemp()"><span class="quick-ico">🌡️</span><span>Febbre</span></button>
-    <button class="quick-btn" onclick="openQuickNote()"><span class="quick-ico">📝</span><span>Nota</span></button>
-    <button class="quick-btn" onclick="openAppointmentForm()"><span class="quick-ico">📅</span><span>Appuntamento</span></button>
-  </div>`;
-
-  // IN ARRIVO E ULTIME NOVITÀ
-  html += renderHomeUpcoming(child, now);
-
   // ANNIVERSARIO DI OGGI (se capita)
   const anniversary = (typeof checkAnniversaryToday === 'function') ? checkAnniversaryToday(child) : null;
   if (anniversary) {
     html += `<div class="anniversary-card">🎉 Oggi ${escapeHtml(child.name)} compie ${escapeHtml(anniversary)}!</div>`;
   }
 
-  // AGE CARD
   html += `<div class="age-card">
     <div class="age-mode-row">
       <button class="age-mode ${currentAgeMode==='ymdw'?'active':''}" onclick="setAgeMode('ymdw')">anni</button>
@@ -100,21 +88,53 @@ function renderHome() {
       <div class="age-corrected-hint">Fino ai 2 anni i pediatri usano l'età corretta per i prematuri.</div>
     ` : ''}
     <div class="age-birth-hint">${birthWord(child)} il ${fmtDateLong(parseDateStr(child.birth_date))}</div>
+    ${renderHomeKeyStats(child, now)}
   </div>`;
 
-  // IN QUESTO PERIODO — sezione primaria: cosa aspettarti, perché, cosa fare
-  const currentPhases = (typeof getCurrentPhases === 'function') ? getCurrentPhases(child) : [];
+  // REGISTRA — subito a portata di pollice (le note ora stanno in Salute)
+  html += `<div class="quick-grid quick-grid-3">
+    <button class="quick-btn" onclick="openQuickGrowth()"><span class="quick-ico">📏</span><span>Crescita</span></button>
+    <button class="quick-btn" onclick="openQuickTemp()"><span class="quick-ico">🌡️</span><span>Febbre</span></button>
+    <button class="quick-btn" onclick="openAppointmentForm()"><span class="quick-ico">📅</span><span>Appuntamento</span></button>
+  </div>`;
+
+  // IN ARRIVO (solo di questo figlio)
+  html += renderHomeUpcoming(child, now);
+
+  // IN QUESTO PERIODO — tappe da spuntare + schede per età
+  const currentPhases = (typeof getCurrentPhases === 'function')
+    ? getCurrentPhases(child).filter(p => typeof phaseDismissed !== 'function' || !phaseDismissed(child.id, p.id))
+    : [];
+  const ms = (typeof renderMilestonesHome === 'function') ? renderMilestonesHome(child) : '';
   html += `<div class="card-eyebrow eb-spaced">in questo periodo</div>`;
+  if (ms) html += `<div class="ms-card">${ms}</div>`;
   if (currentPhases.length > 0) {
     html += `<div class="phase-list-wrap">`;
-    currentPhases.forEach(p => { html += renderPhaseTeaser(p); });
+    currentPhases.forEach(p => { html += renderPhaseTeaser(p, true); });
     html += `</div>`;
-  } else {
-    html += `<div class="empty-card"><div class="empty-text">I contenuti su questa fascia d'età arriveranno presto.</div></div>`;
+  } else if (!ms) {
+    html += `<div class="empty-card"><div class="empty-text">Per questa età non ci sono altre schede: le tappe sono tutte segnate.</div></div>`;
   }
 
-
   c.innerHTML = html;
+}
+
+/* Dati principali sotto l'età: ultima misura di peso, altezza e testa */
+function renderHomeKeyStats(child, now) {
+  const evs = eventsForChild(child.id).filter(e => e.kind === 'growth' && e.data).sort((a, b) => b.ts - a.ts);
+  const pick = key => evs.find(e => e.data[key] != null) || null;
+  const n = x => String(x).replace('.', ',');
+  const items = [['weight_kg', 'peso', 'kg'], ['height_cm', 'altezza', 'cm'], ['head_cm', 'testa', 'cm']]
+    .map(([k, lbl, u]) => { const e = pick(k); return e ? { lbl, val: n(e.data[k]) + ' ' + u, ts: e.ts } : null; })
+    .filter(Boolean);
+  if (!items.length) return '';
+  const when = ts => {
+    const days = Math.floor((new Date(now).setHours(0, 0, 0, 0) - parseDateStr(dateOf(ts)).getTime()) / 86400000);
+    return days <= 0 ? 'oggi' : days === 1 ? 'ieri' : days < 60 ? days + ' g fa' : fmtDateShort(new Date(ts));
+  };
+  return `<button class="age-stats" onclick="goToHealthTab('crescita')">
+    ${items.map(i => `<span class="age-stat"><b>${escapeHtml(i.val)}</b><small>${i.lbl} · ${escapeHtml(when(i.ts))}</small></span>`).join('')}
+  </button>`;
 }
 
 function renderEmptyHome() {
@@ -159,17 +179,11 @@ function switchChild(id) {
   setActiveChildId(id);
   currentAgeShowCorrected = false;
   renderHome();
-  if (document.getElementById('sec-tracking').classList.contains('active')) {
-    if (typeof renderTracking === 'function') renderTracking();
-  }
   if (document.getElementById('sec-salute').classList.contains('active')) {
     if (typeof renderHealth === 'function') renderHealth();
   }
   if (document.getElementById('sec-sonno').classList.contains('active')) {
     if (typeof renderSleepPage === 'function') renderSleepPage();
-  }
-  if (document.getElementById('sec-diario').classList.contains('active')) {
-    if (typeof renderDiary === 'function') renderDiary();
   }
 }
 
@@ -182,7 +196,7 @@ function setCorrectedMode(v) {
   renderHome();
 }
 
-/* ---------- IN ARRIVO (appuntamenti di tutti i figli) + ULTIME NOVITÀ ---------- */
+/* ---------- IN ARRIVO (solo il figlio selezionato) ---------- */
 function homeDayLabel(ts, now) {
   const day = dateOf(ts);
   if (day === dateOf(now.getTime())) return 'oggi';
@@ -198,23 +212,21 @@ function homeDayLabel(ts, now) {
 function renderHomeUpcoming(child, now) {
   const nowMs = now.getTime();
   const startToday = new Date(now); startToday.setHours(0, 0, 0, 0);
-  const manyKids = DATA.children.length > 1;
-  // restano in Home fino al loro orario (quelli "tutto il giorno" fino a fine giornata)
+  // solo il figlio selezionato; restano in Home fino al loro orario (quelli "tutto il giorno" fino a fine giornata)
   const appts = DATA.events
-    .filter(e => e.kind === 'appointment' && getChild(e.child_id))
+    .filter(e => e.kind === 'appointment' && e.child_id === child.id)
     .filter(e => e.data?.all_day ? e.ts >= startToday.getTime() : e.ts >= nowMs - 30 * 60000)
     .sort((a, b) => a.ts - b.ts);
 
   const rows = [];
   appts.forEach(a => {
-    const who = manyKids ? getChild(a.child_id).name : '';
     const when = homeDayLabel(a.ts, now) + (a.data?.all_day ? '' : ' · ' + fmtTime(a.ts));
     const soon = a.ts - nowMs < 2 * 86400000;
     rows.push(`<button class="home-up-row ${soon ? 'soon' : ''}" onclick="openAppointmentForm('${a.id}')">
       <span class="home-up-ico">📅</span>
       <span class="home-up-body">
         <span class="home-up-title">${escapeHtml(a.data?.title || 'Appuntamento')}</span>
-        <span class="home-up-sub">${escapeHtml(when)}${who ? ' · ' + escapeHtml(who) : ''}${a.data?.location ? ' · ' + escapeHtml(a.data.location) : ''}</span>
+        <span class="home-up-sub">${escapeHtml(when)}${a.data?.location ? ' · ' + escapeHtml(a.data.location) : ''}</span>
       </span>
     </button>`);
   });
@@ -241,7 +253,7 @@ function renderHomeUpcoming(child, now) {
           <span class="home-up-ico">💉</span>
           <span class="home-up-body">
             <span class="home-up-title">${escapeHtml(next.name)}</span>
-            <span class="home-up-sub">${escapeHtml(label)}${manyKids ? ' · ' + escapeHtml(child.name) : ''}</span>
+            <span class="home-up-sub">${escapeHtml(label)}</span>
           </span>
         </button>`);
       }
@@ -261,26 +273,9 @@ function renderHomeUpcoming(child, now) {
       </span>
     </button>`);
   }
-  const lastGrowth = evs.filter(e => e.kind === 'growth').sort((a, b) => b.ts - a.ts)[0];
-  if (lastGrowth) {
-    const p = [];
-    const n = x => String(x).replace('.', ',');
-    if (lastGrowth.data?.weight_kg) p.push(n(lastGrowth.data.weight_kg) + ' kg');
-    if (lastGrowth.data?.height_cm) p.push(n(lastGrowth.data.height_cm) + ' cm');
-    const days = Math.floor((startToday.getTime() - parseDateStr(dateOf(lastGrowth.ts)).getTime()) / 86400000);
-    const ago = days <= 0 ? 'oggi' : days === 1 ? 'ieri' : days < 60 ? days + ' giorni fa' : 'il ' + fmtDateShort(new Date(lastGrowth.ts));
-    rows.push(`<button class="home-up-row" onclick="goToHealthTab('crescita')">
-      <span class="home-up-ico">📏</span>
-      <span class="home-up-body">
-        <span class="home-up-title">Ultima misura: ${escapeHtml(p.join(' · ') || '—')}</span>
-        <span class="home-up-sub">${escapeHtml(ago)}</span>
-      </span>
-    </button>`);
-  }
-
   if (!rows.length) return '';
   const hint = (appts.length && SYNC.householdId && typeof renderPushHomeHint === 'function') ? renderPushHomeHint() : '';
-  return `<div class="card-eyebrow eb-spaced">in arrivo e ultime novità</div>
+  return `<div class="card-eyebrow eb-spaced">in arrivo</div>
     <div class="home-up-card">${rows.join('')}</div>${hint}`;
 }
 

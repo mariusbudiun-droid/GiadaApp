@@ -3,7 +3,7 @@
    ========================================================= */
 'use strict';
 
-let currentHealthTab = 'vaccini'; // 'vaccini' | 'crescita' | 'denti' | 'primevolte' | 'appuntamenti' | 'farmaci'
+let currentHealthTab = 'crescita'; // 'crescita' | 'vaccini' | 'denti' | 'primevolte' | 'appuntamenti' | 'registro'
 
 function renderHealth() {
   const c = document.getElementById('healthContent');
@@ -18,13 +18,15 @@ function renderHealth() {
     <h1 class="hdr-title">${escapeHtml(child.name)}</h1>
   </div>`;
 
+  if (currentHealthTab === 'farmaci') currentHealthTab = 'registro';
+  const tabBtn = (id, label) => `<button class="health-tab ${currentHealthTab === id ? 'active' : ''}" onclick="setHealthTab('${id}')">${label}</button>`;
   html += `<div class="health-tabs">
-    <button class="health-tab ${currentHealthTab==='vaccini'?'active':''}" onclick="setHealthTab('vaccini')">Vaccini</button>
-    <button class="health-tab ${currentHealthTab==='crescita'?'active':''}" onclick="setHealthTab('crescita')">Crescita</button>
-    <button class="health-tab ${currentHealthTab==='denti'?'active':''}" onclick="setHealthTab('denti')">Denti</button>
-    <button class="health-tab ${currentHealthTab==='primevolte'?'active':''}" onclick="setHealthTab('primevolte')">Prime volte</button>
-    <button class="health-tab ${currentHealthTab==='appuntamenti'?'active':''}" onclick="setHealthTab('appuntamenti')">Appuntamenti</button>
-    <button class="health-tab ${currentHealthTab==='farmaci'?'active':''}" onclick="setHealthTab('farmaci')">Farmaci</button>
+    ${tabBtn('crescita', 'Crescita')}
+    ${tabBtn('vaccini', 'Vaccini')}
+    ${tabBtn('denti', 'Denti')}
+    ${tabBtn('primevolte', 'Prime volte')}
+    ${tabBtn('appuntamenti', 'Appuntamenti')}
+    ${tabBtn('registro', 'Note e febbre')}
   </div>`;
 
   if (currentHealthTab === 'vaccini') html += renderVaccineSection(child);
@@ -32,7 +34,7 @@ function renderHealth() {
   else if (currentHealthTab === 'denti') html += renderTeethSection(child);
   else if (currentHealthTab === 'primevolte') html += renderFirstsSection(child);
   else if (currentHealthTab === 'appuntamenti') html += renderAppointmentsSection(child);
-  else if (currentHealthTab === 'farmaci') html += renderMedsSection(child);
+  else html += renderMedsSection(child);
 
   c.innerHTML = html;
 }
@@ -411,45 +413,88 @@ function deleteAppointment(evId) {
 /* ============================================================
    FARMACI / SINTOMI
    ============================================================ */
+/* ============================================================
+   NOTE E FEBBRE: tutte le registrazioni libere (prima stavano in Registro e Diario)
+   ============================================================ */
+const HEALTH_LOG_KINDS = ['temperature', 'meds', 'symptom', 'note', 'photo'];
+window.__healthLogFilter = window.__healthLogFilter || 'all';
+
+function setHealthLogFilter(k) {
+  window.__healthLogFilter = k;
+  renderHealth();
+}
+
 function renderMedsSection(child) {
-  const events = eventsForChild(child.id)
-    .filter(e => e.kind === 'meds' || e.kind === 'symptom')
-    .sort((a,b) => b.ts - a.ts);
+  const all = eventsForChild(child.id).filter(e => HEALTH_LOG_KINDS.includes(e.kind)).sort((a, b) => b.ts - a.ts);
+  const filters = [
+    { key: 'all', label: 'Tutto' },
+    { key: 'temperature', label: 'Febbre' },
+    { key: 'meds', label: 'Farmaci' },
+    { key: 'symptom', label: 'Sintomi' },
+    { key: 'note', label: 'Note' }
+  ];
+  if (all.some(e => e.kind === 'photo')) filters.push({ key: 'photo', label: 'Foto' });
+  let f = window.__healthLogFilter;
+  if (!filters.some(x => x.key === f)) f = 'all';
 
-  let html = `<div class="meds-add-row">
+  let html = `<div class="meds-add-row log-add-row">
+    <button class="add-growth-btn" onclick="openQuickTemp()">+ febbre</button>
     <button class="add-growth-btn" onclick="openMedsForm('meds')">+ farmaco</button>
-    <button class="add-growth-btn" onclick="openMedsForm('symptom')">+ sintomo/malattia</button>
+    <button class="add-growth-btn" onclick="openMedsForm('symptom')">+ sintomo</button>
+    <button class="add-growth-btn" onclick="openQuickNote()">+ nota</button>
   </div>`;
+  html += `<div class="tk-filter">${filters.map(x => `<button class="tk-filter-btn ${f === x.key ? 'active' : ''}" onclick="setHealthLogFilter('${x.key}')">${x.label}</button>`).join('')}</div>`;
 
-  if (events.length === 0) {
-    html += `<div class="empty-card"><div class="empty-text">Nessun farmaco o sintomo registrato.</div></div>`;
-  } else {
-    html += `<div class="card-eyebrow eb-spaced">storico</div>`;
-    events.forEach(e => {
-      const d = new Date(e.ts);
-      const dayLabel = fmtDateShort(d);
-      const timeLabel = fmtTime(e.ts);
-      if (e.kind === 'meds') {
-        html += `<div class="tk-row" onclick="openMedsForm('meds','${e.id}')">
-          <div class="tk-row-icon">💊</div>
-          <div class="tk-row-body">
-            <div class="tk-row-head"><span class="tk-row-label">${escapeHtml(e.data?.name || 'Farmaco')}</span><span class="tk-row-time">${dayLabel} · ${timeLabel}</span></div>
-            <div class="tk-row-desc">${escapeHtml(e.data?.dose || '')}</div>
-          </div>
-        </div>`;
-      } else {
-        html += `<div class="tk-row" onclick="openMedsForm('symptom','${e.id}')">
-          <div class="tk-row-icon">🤒</div>
-          <div class="tk-row-body">
-            <div class="tk-row-head"><span class="tk-row-label">${escapeHtml(e.data?.name || 'Sintomo')}</span><span class="tk-row-time">${dayLabel} · ${timeLabel}</span></div>
-            <div class="tk-row-desc">${escapeHtml(e.note || '')}</div>
-          </div>
-        </div>`;
-      }
-    });
+  const list = f === 'all' ? all : all.filter(e => e.kind === f);
+  if (!list.length) {
+    html += `<div class="empty-card"><div class="empty-text">Ancora niente qui. Febbre, farmaci, sintomi e note che segni finiscono in questa pagina.</div></div>`;
+    return html;
   }
-
+  const byDay = {};
+  list.forEach(e => { (byDay[dateOf(e.ts)] = byDay[dateOf(e.ts)] || []).push(e); });
+  const today = todayStr(), yesterday = dateOf(Date.now() - 86400000);
+  Object.keys(byDay).sort((a, b) => b.localeCompare(a)).forEach(k => {
+    const label = k === today ? 'oggi' : k === yesterday ? 'ieri' : fmtDateLong(parseDateStr(k));
+    html += `<div class="tk-day-eyebrow">${label}</div>`;
+    byDay[k].forEach(e => { html += renderHealthLogRow(e); });
+  });
   return html;
+}
+
+function renderHealthLogRow(e) {
+  const time = fmtTime(e.ts);
+  if (e.kind === 'photo') {
+    const caption = e.data && e.data.caption;
+    return `<div class="diary-photo-card" onclick="openPhotoFullscreen('${e.id}')">
+      <img src="${e.data.image}" class="diary-photo-thumb" alt="foto">
+      <div class="diary-photo-meta">
+        <div class="diary-card-time">${time}</div>
+        ${caption ? `<div class="diary-photo-caption">${escapeHtml(caption)}</div>` : ''}
+      </div>
+    </div>`;
+  }
+  let icon = '📝', label = 'Nota', desc = '', open = `openEventForm('note', '${e.id}')`;
+  if (e.kind === 'temperature') {
+    icon = '🌡️'; label = 'Febbre';
+    desc = `${String(e.data?.value_c ?? '').replace('.', ',')}°C${e.data?.method ? ' (' + methodLabel(e.data.method) + ')' : ''}`;
+    open = `openEventForm('temperature', '${e.id}')`;
+  } else if (e.kind === 'meds') {
+    icon = '💊'; label = e.data?.name || 'Farmaco'; desc = e.data?.dose || '';
+    open = `openMedsForm('meds','${e.id}')`;
+  } else if (e.kind === 'symptom') {
+    icon = '🤒'; label = e.data?.name || 'Sintomo'; desc = '';
+    open = `openMedsForm('symptom','${e.id}')`;
+  } else {
+    desc = (e.data?.text || '').slice(0, 300);
+  }
+  return `<div class="tk-row" onclick="${open}">
+    <div class="tk-row-icon">${icon}</div>
+    <div class="tk-row-body">
+      <div class="tk-row-head"><span class="tk-row-label">${escapeHtml(label)}</span><span class="tk-row-time">${time}</span></div>
+      ${desc ? `<div class="tk-row-desc">${escapeHtml(desc)}</div>` : ''}
+      ${e.note ? `<div class="tk-row-note">"${escapeHtml(e.note)}"</div>` : ''}
+    </div>
+  </div>`;
 }
 
 function openMedsForm(kind, evId) {

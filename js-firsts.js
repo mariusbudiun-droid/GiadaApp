@@ -43,6 +43,13 @@ function renderFirstsSection(child) {
     <div class="vaccine-progress-label">traguardi raggiunti</div>
   </div>`;
 
+  // Bambini più grandi: molte prime volte sono già passate e non segnate.
+  // Al posto di una lista di «non ancora», un invito a recuperare i ricordi.
+  const older = ageOf(child.birth_date).totalMonths >= 18;
+  if (older) {
+    html += `<div class="invite-card"><b>Aggiungi i ricordi che hai</b>Tocca una delle prime volte qui sotto e metti la data che ricordi, anche approssimativa: se ricordi solo il mese, metti il giorno 1. Quelle che non ricordi puoi lasciarle vuote.</div>`;
+  }
+
   html += `<button class="add-growth-btn" onclick="openCustomFirstForm()">+ aggiungi una prima volta personalizzata</button>`;
 
   // Custom firsts già aggiunti
@@ -65,7 +72,7 @@ function renderFirstsSection(child) {
   FIRSTS_LIST.forEach(f => {
     const ev = firstEventForChild(child.id, f.id);
     const achieved = !!ev;
-    const dateLabel = achieved ? fmtDateShort(parseDateStr(dateOf(ev.ts))) : 'non ancora';
+    const dateLabel = achieved ? fmtDateLong(parseDateStr(dateOf(ev.ts))) : (older ? 'aggiungi il ricordo' : 'non ancora');
     html += `<div class="first-card ${achieved ? 'achieved' : ''}" onclick="openFirstForm('${f.id}')">
       <span class="first-card-ico">${f.icon}</span>
       <div class="first-card-body">

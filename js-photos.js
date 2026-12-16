@@ -123,7 +123,7 @@ function savePhoto(evId) {
   if (ev) syncPushEvent(ev);
   closeSheet();
   toast('Salvata');
-  if (typeof renderDiary === 'function') renderDiary();
+  if (typeof renderHealth === 'function') renderHealth();
 }
 
 function deletePhoto(evId) {

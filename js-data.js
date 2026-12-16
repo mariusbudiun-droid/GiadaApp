@@ -224,7 +224,7 @@ function toastUndo(msg, onUndo) {
 
 /* Ridisegna le schermate che mostrano eventi */
 function refreshEventViews() {
-  ['renderHome', 'renderTracking', 'renderDiary', 'renderHealth', 'renderSleepPageIfActive'].forEach(fn => {
+  ['renderHome', 'renderHealth', 'renderSleepPageIfActive'].forEach(fn => {
     try { if (typeof window[fn] === 'function') window[fn](); } catch (_) {}
   });
 }
