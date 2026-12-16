@@ -1738,3 +1738,6 @@ textarea.ev-input { resize: vertical; min-height: 60px; font-size: 15px; }
 .sl-hero.night .sl-main.posato { background: var(--accent); color: #fff; }
 .sl-hero.night .sl-posa { color: var(--sl-night-text); }
 .ms-more { display: block; width: 100%; background: none; border: none; text-align: left; padding: 8px 0 2px; font-size: 13px; color: var(--accent-dark); font-family: var(--serif); font-style: italic; }
+.growth-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 8px; }
+.growth-custom label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-medium); }
+.growth-custom select { flex: 1; padding: 8px; font-size: 16px; }
