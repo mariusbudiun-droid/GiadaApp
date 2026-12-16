@@ -413,13 +413,23 @@ function getCurrentPhases(child, topic) {
 }
 
 /* ---------- UI: teaser card + dettaglio in sheet ---------- */
-function renderPhaseTeaser(phase) {
+function renderPhaseTeaser(phase, withDone) {
   const teaser = phase.whatToExpect.length > 100 ? phase.whatToExpect.slice(0, 100) + '…' : phase.whatToExpect;
-  return `<button class="phase-card" onclick="openPhaseDetail('${phase.id}')">
+  if (!withDone) {
+    return `<button class="phase-card" onclick="openPhaseDetail('${phase.id}')">
     <div class="phase-card-title">${escapeHtml(phase.title)}</div>
     <div class="phase-card-teaser">${escapeHtml(teaser)}</div>
     <div class="phase-card-more">leggi di più ›</div>
   </button>`;
+  }
+  return `<div class="phase-card has-done" role="button" tabindex="0" onclick="openPhaseDetail('${phase.id}')">
+    <div class="phase-card-title">${escapeHtml(phase.title)}</div>
+    <div class="phase-card-teaser">${escapeHtml(teaser)}</div>
+    <div class="phase-card-foot">
+      <span class="phase-card-more">leggi di più ›</span>
+      <button class="ms-done" onclick="event.stopPropagation(); markPhaseDone('${phase.id}')">Fatto</button>
+    </div>
+  </div>`;
 }
 
 function openPhaseDetail(phaseId) {

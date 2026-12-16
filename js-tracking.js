@@ -1,4 +1,4 @@
-/* KIN · Tracking (crescita/febbre/nota) */
+/* KIN · Form di crescita, febbre e note (le liste stanno in Salute → Note e febbre) */
 'use strict';
 
 /* ---------- OPEN FORMS FROM HOME SHORTCUT ---------- */
@@ -166,8 +166,7 @@ function saveEvent(kind) {
   closeSheet();
   toast('Salvato');
   if (typeof renderHome === 'function') renderHome();
-  if (typeof renderTracking === 'function') renderTracking();
-  if (typeof renderDiary === 'function') renderDiary();
+  if (typeof renderHealth === 'function') renderHealth();
 }
 
 function deleteEvent(id) {
@@ -175,115 +174,8 @@ function deleteEvent(id) {
   deleteEventUndoable(id);
 }
 
-/* ---------- RENDER TRACKING TAB ---------- */
-function renderTracking() {
-  const c = document.getElementById('trackingContent');
-  if (!c) return;
-  const child = getActiveChild();
-  if (!child) {
-    c.innerHTML = renderEmptyHome();
-    return;
-  }
-
-  let html = '';
-  html += renderChildSwitcher();
-  html += `<div class="hdr-block">
-    <div class="hdr-eyebrow">registro</div>
-    <h1 class="hdr-title">${escapeHtml(child.name)}</h1>
-  </div>`;
-
-  const kinds = [
-    { key: 'all', label: 'Tutto' },
-    { key: 'growth', label: 'Crescita' },
-    { key: 'temperature', label: 'Febbre' },
-    { key: 'note', label: 'Note' }
-  ];
-  let filterKind = window.__trackingFilter || 'all';
-  if (!kinds.some(k => k.key === filterKind)) {
-    filterKind = 'all';
-    window.__trackingFilter = 'all';
-  }
-  html += `<div class="tk-filter">`;
-  kinds.forEach(k => {
-    html += `<button class="tk-filter-btn ${filterKind===k.key?'active':''}" onclick="setTrackingFilter('${k.key}')">${k.label}</button>`;
-  });
-  html += `</div>`;
-
-  // Lista eventi ordinata desc
-  let list = eventsForChild(child.id).filter(e => e.kind === 'growth' || e.kind === 'temperature' || e.kind === 'note').sort((a,b) => b.ts - a.ts);
-  if (filterKind !== 'all') list = list.filter(e => e.kind === filterKind);
-
-  if (list.length === 0) {
-    html += `<div class="empty-card"><div class="empty-text">Ancora niente da mostrare.</div></div>`;
-  } else {
-    const byDay = {};
-    list.forEach(e => {
-      const k = dateOf(e.ts);
-      (byDay[k] = byDay[k] || []).push(e);
-    });
-    Object.keys(byDay).sort((a,b) => b.localeCompare(a)).forEach(dayKey => {
-      const d = parseDateStr(dayKey);
-      const today = todayStr();
-      const yesterday = dateOf(Date.now() - 86400000);
-      let label;
-      if (dayKey === today) label = 'oggi';
-      else if (dayKey === yesterday) label = 'ieri';
-      else label = fmtDateLong(d);
-      html += `<div class="tk-day-eyebrow">${label}</div>`;
-      byDay[dayKey].forEach(e => {
-        html += renderTrackingRow(e);
-      });
-    });
-  }
-
-  c.innerHTML = html;
-}
-
-function setTrackingFilter(k) {
-  window.__trackingFilter = k;
-  renderTracking();
-}
-
-function renderTrackingRow(e) {
-  const time = fmtTime(e.ts);
-  let icon = '📝', label = e.kind, desc = '';
-  if (e.kind === 'growth') {
-    icon = '📏'; label = 'Crescita';
-    const parts = [];
-    if (e.data?.weight_kg) parts.push(`${e.data.weight_kg} kg`);
-    if (e.data?.height_cm) parts.push(`${e.data.height_cm} cm`);
-    if (e.data?.head_cm) parts.push(`testa ${e.data.head_cm} cm`);
-    desc = parts.join(' · ');
-  }
-  else if (e.kind === 'temperature') {
-    icon = '🌡️'; label = 'Febbre';
-    desc = `${e.data?.value_c}°C${e.data?.method ? ' (' + methodLabel(e.data.method) + ')' : ''}`;
-  }
-  else if (e.kind === 'note') { icon = '📝'; label = 'Nota'; desc = (e.data?.text || '').slice(0, 100); }
-
-  const noteHtml = e.note ? `<div class="tk-row-note">"${escapeHtml(e.note)}"</div>` : '';
-
-  return `<div class="tk-row" onclick="openEventForm('${e.kind}', '${e.id}')">
-    <div class="tk-row-icon">${icon}</div>
-    <div class="tk-row-body">
-      <div class="tk-row-head">
-        <span class="tk-row-label">${label}</span>
-        <span class="tk-row-time">${time}</span>
-      </div>
-      <div class="tk-row-desc">${escapeHtml(desc)}</div>
-      ${noteHtml}
-    </div>
-  </div>`;
-}
-
 function methodLabel(m) {
   return {
     axillary:'ascellare', rectal:'rettale', ear:'auricolare', forehead:'fronte'
   }[m] || m;
-}
-
-/* ---------- SHEET CLOSE ---------- */
-function closeSheet() {
-  document.getElementById('sheetOverlay')?.classList.remove('open');
-  document.getElementById('sheet')?.classList.remove('open');
 }

@@ -203,10 +203,27 @@ function renderHeroSleeping(child, cur, now) {
     if (fullLbl && !paused) h += `<div class="sl-meta one"><span>${escapeHtml(fullLbl)}</span></div>`;
   }
 
-  h += chipsHtml(cur, now);
-
   const curPlace = currentPlaceOf(cur);
   const isDown = DOWN_PLACES.includes(curPlace);
+
+  // di notte, in braccio: «Posato» grande, subito sotto l'orologio
+  const bigPosato = isNight && !paused && HELD_PLACES.includes(curPlace);
+  if (bigPosato) {
+    h += `<button class="sl-main posato" onclick="quickPutdown('crib')">🛏️ Posato</button>
+      <button class="sl-sub-link" onclick="openPutdownSheet()">posato altrove…</button>`;
+  }
+
+  // in braccio o in fascia: quando conviene provare a posarlo
+  const ps = posaState(cur, now);
+  if (ps) {
+    const tx = posaTexts(ps, isNight);
+    h += `<div class="sl-posa js-posa ${ps.ready ? 'ready' : ''}" data-since="${ps.since}">
+      <div class="sl-posa-t js-posa-t">${escapeHtml(tx.t)}</div>
+      <div class="sl-posa-s js-posa-s">${escapeHtml(tx.s)}</div>
+    </div>`;
+  }
+
+  h += chipsHtml(cur, now);
   if (pd && !paused && isDown && pd.ts >= asleepSince(cur, now)) {
     h += `<div class="sl-note tappable" onclick="openPutdownEdit('${pd.id}')">Posato alle ${fmtTime(pd.ts)} (dopo ${pd.data.after_min} min) ✎. Se si sveglia ma poi si riaddormenta: tocca «Pausa». Se il sonno è finito: «Si è svegliato».</div>`;
   }
@@ -233,7 +250,7 @@ function renderHeroSleeping(child, cur, now) {
         <button onclick="openPauseSheet()">⏸️ Pausa</button>
         ${isDown
           ? `<button onclick="pickUp()">🤱 Ripreso in braccio</button>`
-          : `<button onclick="openPutdownSheet()">🛏️ L'ho posato</button>`}
+          : (bigPosato ? '' : `<button onclick="openPutdownSheet()">🛏️ L'ho posato</button>`)}
       </div>`;
   }
   h += `</div>`;
@@ -490,13 +507,23 @@ function renderSleepHistory(child, now) {
             <span class="tk-row-label">${fmtTime(e.ts)} → ${en != null ? fmtTime(en) : 'in corso'}</span>
             <span class="tk-row-time">${fmtDur(sleepNetMin(e, null, null, now))}</span>
           </div>
-          <div class="tk-row-desc">${placeTxt}${ps.length ? ` · ⏸️ ${ps.length} ${ps.length === 1 ? 'pausa' : 'pause'}${pMin >= 1 ? ' (' + fmtDur(pMin) + ')' : ''}` : ''}</div>
+          <div class="tk-row-desc">${placeTxt}${ps.length ? ` · ⏸️ ${ps.length} ${ps.length === 1 ? 'pausa' : 'pause'}${pMin >= 1 ? ' (' + fmtDur(pMin) + ')' : ''}` : ''}${morningTxt(e)}</div>
           ${e.note ? `<div class="tk-row-note">"${escapeHtml(e.note)}"</div>` : ''}
         </div>
       </div>`;
     });
   });
   return h;
+}
+
+function morningTxt(e) {
+  const mo = e.data && e.data.morning;
+  if (!mo || mo.skipped) return '';
+  const p = [];
+  if (mo.wakes != null) p.push(mo.wakes === 0 ? 'nessun risveglio' : mo.wakes + (mo.wakes >= 5 ? '+' : '') + (mo.wakes === 1 ? ' risveglio' : ' risvegli'));
+  if (mo.awake_min) p.push('sveglio ~' + fmtDur(mo.awake_min));
+  if (mo.held_all_night) p.push('tutta la notte in braccio');
+  return p.length ? ' · 🌅 ' + p.join(', ') : '';
 }
 
 function renderSleepAdvice(child, now) {
@@ -558,6 +585,7 @@ function renderSleepPage() {
 
   if (tab === 'oggi') {
     const cur = currentSleep(child.id);
+    if (!cur) html += renderMorningCard(child, now);
     html += cur ? renderHeroSleeping(child, cur, now) : renderHeroAwake(child, now);
     html += `<div class="card-eyebrow eb-spaced">le ultime 24 ore</div>`;
     html += renderTimeline(child, now);
@@ -583,6 +611,7 @@ function renderSleepPageIfActive() {
   if (document.getElementById('sec-sonno')?.classList.contains('active')) renderSleepPage();
 }
 function refreshSleepViews() {
+  try { stampNextDue(getActiveChild()); } catch (e) { console.warn('next_due', e); }
   renderSleepPageIfActive();
 }
 
@@ -611,6 +640,16 @@ function updateHero(el, now) {
   const since = Number(d.since), paused = Number(d.paused), popen = Number(d.popen) || 0, full = Number(d.full) || 0;
   const net = Math.max(0, now - since - paused - (popen ? now - popen : 0));
   if (d.mode === 'sleep') {
+    const posa = el.querySelector('.js-posa');
+    if (posa) {
+      const ps0 = Number(posa.dataset.since);
+      const st = { since: ps0, min: (now - ps0) / MIN_MS };
+      st.ready = st.min >= POSA_AFTER_MIN;
+      const tx = posaTexts(st);
+      _setText(posa, '.js-posa-t', tx.t);
+      _setText(posa, '.js-posa-s', tx.s);
+      posa.classList.toggle('ready', st.ready);
+    }
     _setText(el, '.js-net', fmtElapsed(net));
     if (full) {
       setRing(el, net / full * 100);

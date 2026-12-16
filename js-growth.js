@@ -63,13 +63,8 @@ function renderGrowthSection(child) {
     html += `<div class="growth-note-card">${escapeHtml(proportionNote)}</div>`;
   }
 
-  html += `<div class="growth-tabs">
-    <button class="growth-tab ${currentGrowthMeasure==='weight'?'active':''}" onclick="setGrowthMeasure('weight')">Peso</button>
-    <button class="growth-tab ${currentGrowthMeasure==='height'?'active':''}" onclick="setGrowthMeasure('height')">Altezza</button>
-    <button class="growth-tab ${currentGrowthMeasure==='head'?'active':''}" onclick="setGrowthMeasure('head')">Circonferenza cranica</button>
-  </div>`;
-
-  html += `<div id="growthChartWrap">${renderGrowthChartSvg(child, currentGrowthMeasure, gender)}</div>`;
+  html += renderGrowthControls(child);
+  html += `<div id="growthChartWrap">${renderGrowthChartSvg(child, currentGrowthMeasure, gender, { tappable: true })}</div>`;
 
   html += `<button class="add-growth-btn" onclick="openGrowthMeasureForm()">+ aggiungi misurazione</button>`;
 
@@ -98,112 +93,171 @@ function renderGrowthSection(child) {
 
 function setGrowthMeasure(m) {
   currentGrowthMeasure = m;
-  // Ridisegno tutta la sezione Salute (più semplice e sicuro di un patch parziale)
+  refreshGrowthViews();
+}
+
+/* ---------- PERIODO DEL GRAFICO ---------- */
+let currentGrowthPeriod = null;   // null = scelto in automatico in base all'età
+const GROWTH_PERIODS = [
+  { id: '6m', label: '0-6 mesi', from: 0, to: 6 },
+  { id: '1a', label: '0-1 anno', from: 0, to: 12 },
+  { id: '2a', label: '0-2 anni', from: 0, to: 24 },
+  { id: '2-5', label: '2-5 anni', from: 24, to: 60, minAge: 24 },
+  { id: '5a', label: '0-5 anni', from: 0, to: 60 }
+];
+function childMonthsAt(child, ts) {
+  return ageOf(child.birth_date, ts).totalDays / 30.4375;
+}
+function growthPeriodsFor(child) {
+  const m = childMonthsAt(child);
+  return GROWTH_PERIODS.filter(p => !p.minAge || m >= p.minAge);
+}
+function growthPeriodFor(child) {
+  const list = growthPeriodsFor(child);
+  const chosen = list.find(p => p.id === currentGrowthPeriod);
+  if (chosen) return chosen;
+  const m = childMonthsAt(child);
+  return list.find(p => p.from === 0 && m <= p.to * 0.9) || list.find(p => p.id === '5a');
+}
+function setGrowthPeriod(id) {
+  currentGrowthPeriod = id;
+  refreshGrowthViews();
+}
+function renderGrowthControls(child) {
+  const per = growthPeriodFor(child);
+  return `<div class="growth-tabs">
+    <button class="growth-tab ${currentGrowthMeasure==='weight'?'active':''}" onclick="setGrowthMeasure('weight')">Peso</button>
+    <button class="growth-tab ${currentGrowthMeasure==='height'?'active':''}" onclick="setGrowthMeasure('height')">Altezza</button>
+    <button class="growth-tab ${currentGrowthMeasure==='head'?'active':''}" onclick="setGrowthMeasure('head')">Circonferenza cranica</button>
+  </div>
+  <div class="growth-period">${growthPeriodsFor(child).map(p => `<button class="${p.id === per.id ? 'active' : ''}" onclick="setGrowthPeriod('${p.id}')">${p.label}</button>`).join('')}</div>`;
+}
+function refreshGrowthViews() {
   if (typeof renderHealth === 'function') renderHealth();
+  if (document.getElementById('growthFull')?.classList.contains('open')) openGrowthFull();
+}
+
+/* ---------- VISTA GRANDE (tocco sul grafico) ---------- */
+function openGrowthFull() {
+  const child = getActiveChild();
+  if (!child) return;
+  const gender = child.gender === 'F' ? 'F' : 'M';
+  let el = document.getElementById('growthFull');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'growthFull';
+    el.className = 'growth-full';
+    document.body.appendChild(el);
+  }
+  const names = { weight: 'Peso', height: 'Altezza', head: 'Circonferenza cranica' };
+  el.innerHTML = `<div class="growth-full-head">
+      <div class="growth-full-title">${escapeHtml(child.name)} · ${names[currentGrowthMeasure]}</div>
+      <button class="sheet-close" onclick="closeGrowthFull()" aria-label="Chiudi">×</button>
+    </div>
+    ${renderGrowthControls(child)}
+    ${renderGrowthChartSvg(child, currentGrowthMeasure, gender, { big: true })}`;
+  el.classList.add('open');
+}
+function closeGrowthFull() {
+  document.getElementById('growthFull')?.classList.remove('open');
 }
 
 /* ---------- SVG CHART ---------- */
-function renderGrowthChartSvg(child, measureType, gender) {
+function niceStep(range, n) {
+  const raw = range / n;
+  const p = Math.pow(10, Math.floor(Math.log10(raw)));
+  const f = raw / p;
+  return (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
+}
+
+function renderGrowthChartSvg(child, measureType, gender, opts) {
+  opts = opts || {};
+  const big = !!opts.big;
   const table = getGrowthTable(measureType, gender);
-  const W = 320, H = 220;
+  const per = growthPeriodFor(child);
+  const W = big ? 360 : 320, H = big ? 460 : 220;
   const padL = 34, padR = 10, padT = 12, padB = 24;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
+  const x0 = per.from, x1 = per.to;
 
-  const maxMonths = 60;
-  // Trovo range valori per l'asse Y basandomi sulle curve 3°-97°
+  const key = measureType === 'weight' ? 'weight_kg' : (measureType === 'height' ? 'height_cm' : 'head_cm');
+  const all = eventsForChild(child.id).filter(e => e.kind === 'growth' && e.data && e.data[key] != null);
+  const points = all.slice().sort((a, b) => a.ts - b.ts)
+    .map(e => ({ months: childMonthsAt(child, e.ts), value: Number(e.data[key]) }))
+    .filter(p => p.months >= x0 - 0.01 && p.months <= x1 + 0.01);
+
+  const rows = table.filter(r => r[0] >= x0 && r[0] <= x1);
   let minV = Infinity, maxV = -Infinity;
-  table.forEach(row => {
-    minV = Math.min(minV, row[1]);
-    maxV = Math.max(maxV, row[5]);
-  });
-  // Un po' di margine
+  rows.forEach(r => { minV = Math.min(minV, r[1]); maxV = Math.max(maxV, r[5]); });
+  points.forEach(p => { minV = Math.min(minV, p.value); maxV = Math.max(maxV, p.value); });
   const rangeV = maxV - minV;
   minV -= rangeV * 0.05;
   maxV += rangeV * 0.05;
 
-  function xFor(months) { return padL + (months / maxMonths) * plotW; }
-  function yFor(value) { return padT + plotH - ((value - minV) / (maxV - minV)) * plotH; }
+  const xFor = m => padL + ((m - x0) / (x1 - x0)) * plotW;
+  const yFor = v => padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
+  const pathFor = idx => rows.map((r, i) => (i === 0 ? 'M' : 'L') + xFor(r[0]).toFixed(1) + ',' + yFor(r[idx]).toFixed(1)).join(' ');
 
-  function pathFor(idx) {
-    return table.map((row, i) => {
-      const x = xFor(row[0]);
-      const y = yFor(row[idx]);
-      return (i === 0 ? 'M' : 'L') + x.toFixed(1) + ',' + y.toFixed(1);
-    }).join(' ');
-  }
-
-  const p3Path = pathFor(1);
-  const p15Path = pathFor(2);
-  const p50Path = pathFor(3);
-  const p85Path = pathFor(4);
-  const p97Path = pathFor(5);
-
-  // Banda 3-97 come area
-  const bandTop = table.map((row,i) => (i===0?'M':'L') + xFor(row[0]).toFixed(1) + ',' + yFor(row[5]).toFixed(1)).join(' ');
-  const bandBottomRev = table.slice().reverse().map(row => 'L' + xFor(row[0]).toFixed(1) + ',' + yFor(row[1]).toFixed(1)).join(' ');
+  const bandTop = rows.map((r, i) => (i === 0 ? 'M' : 'L') + xFor(r[0]).toFixed(1) + ',' + yFor(r[5]).toFixed(1)).join(' ');
+  const bandBottomRev = rows.slice().reverse().map(r => 'L' + xFor(r[0]).toFixed(1) + ',' + yFor(r[1]).toFixed(1)).join(' ');
   const bandPath = bandTop + ' ' + bandBottomRev + ' Z';
 
-  // Punti del bambino
-  const child_ = child;
-  const events = eventsForChild(child_.id).filter(e => e.kind === 'growth').sort((a,b) => a.ts - b.ts);
-  const key = measureType === 'weight' ? 'weight_kg' : (measureType === 'height' ? 'height_cm' : 'head_cm');
-  const points = events
-    .filter(e => e.data && e.data[key] != null)
-    .map(e => {
-      const age = ageOf(child_.birth_date, e.ts);
-      return { months: age.totalMonths, value: e.data[key] };
-    })
-    .filter(p => p.months >= 0 && p.months <= 60);
-
-  let childPath = '';
-  let childDots = '';
-  if (points.length > 0) {
-    childPath = points.map((p,i) => (i===0?'M':'L') + xFor(p.months).toFixed(1) + ',' + yFor(p.value).toFixed(1)).join(' ');
-    childDots = points.map(p =>
-      `<circle cx="${xFor(p.months).toFixed(1)}" cy="${yFor(p.value).toFixed(1)}" r="3.5" fill="var(--accent-dark, #A87A2E)" stroke="white" stroke-width="1"/>`
-    ).join('');
+  const fs = big ? 10 : 9;
+  const span = x1 - x0;
+  const stepX = span <= 6 ? 1 : span <= 12 ? 2 : span <= 24 ? 3 : 12;
+  let xLabels = '';
+  for (let m = x0; m <= x1 + 0.001; m += stepX) {
+    const x = xFor(m);
+    const lbl = stepX === 12 ? (m / 12) + 'a' : m + 'm';
+    xLabels += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#00000010" stroke-width="1"/>`;
+    xLabels += `<text x="${x}" y="${H - 6}" font-size="${fs}" fill="currentColor" text-anchor="middle" opacity="0.6">${lbl}</text>`;
+  }
+  const stepY = niceStep(maxV - minV, big ? 8 : 4);
+  let yLabels = '';
+  for (let v = Math.ceil(minV / stepY) * stepY; v <= maxV; v += stepY) {
+    const y = yFor(v);
+    const t = stepY < 1 ? v.toFixed(1).replace('.', ',') : String(Math.round(v));
+    yLabels += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#00000008" stroke-width="1"/>`;
+    yLabels += `<text x="${padL - 4}" y="${y + 3}" font-size="${fs}" text-anchor="end" fill="currentColor" opacity="0.6">${t}</text>`;
   }
 
-  // Griglia assi X (anni)
-  let xLabels = '';
-  for (let y = 0; y <= 5; y++) {
-    const mo = y * 12;
-    if (mo > maxMonths) continue;
-    const x = xFor(mo);
-    xLabels += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT+plotH}" stroke="#00000010" stroke-width="1"/>`;
-    xLabels += `<text x="${x}" y="${H-6}" font-size="9" fill="currentColor" text-anchor="middle" opacity="0.6">${y}a</text>`;
+  const r = big ? 4.5 : 3.5;
+  const childPath = points.map((p, i) => (i === 0 ? 'M' : 'L') + xFor(p.months).toFixed(1) + ',' + yFor(p.value).toFixed(1)).join(' ');
+  const childDots = points.map(p =>
+    `<circle cx="${xFor(p.months).toFixed(1)}" cy="${yFor(p.value).toFixed(1)}" r="${r}" fill="var(--accent-dark, #A87A2E)" stroke="white" stroke-width="1"/>`
+  ).join('');
+  let lastLbl = '';
+  if (big && points.length) {
+    const p = points[points.length - 1];
+    const px = xFor(p.months), py = yFor(p.value);
+    lastLbl = `<text x="${px.toFixed(1)}" y="${(py - 9).toFixed(1)}" font-size="11" font-weight="600" text-anchor="${px > W - 60 ? 'end' : 'middle'}" fill="var(--accent-dark, #A87A2E)">${String(p.value).replace('.', ',')}</text>`;
   }
 
   const unit = measureType === 'weight' ? 'kg' : 'cm';
-  // Etichette Y (min/mid/max)
-  const midV = (minV + maxV) / 2;
-  const yLabels = `
-    <text x="${padL-4}" y="${yFor(maxV)+3}" font-size="9" text-anchor="end" fill="currentColor" opacity="0.6">${maxV.toFixed(0)}</text>
-    <text x="${padL-4}" y="${yFor(midV)+3}" font-size="9" text-anchor="end" fill="currentColor" opacity="0.6">${midV.toFixed(0)}</text>
-    <text x="${padL-4}" y="${yFor(minV)+3}" font-size="9" text-anchor="end" fill="currentColor" opacity="0.6">${minV.toFixed(0)}</text>
-  `;
-
+  const beyond = all.some(e => childMonthsAt(child, e.ts) > 60);
   return `
-  <div class="growth-chart-card">
+  <div class="growth-chart-card ${opts.tappable ? 'tappable' : ''}" ${opts.tappable ? 'onclick="openGrowthFull()"' : ''}>
+    ${opts.tappable ? '<span class="growth-zoom-hint">tocca per ingrandire</span>' : ''}
     <svg viewBox="0 0 ${W} ${H}" class="growth-svg">
       <path d="${bandPath}" fill="var(--accent-soft, #F5EAD2)" opacity="0.6"/>
-      <path d="${p3Path}" stroke="#00000022" stroke-width="1" fill="none"/>
-      <path d="${p97Path}" stroke="#00000022" stroke-width="1" fill="none"/>
-      <path d="${p15Path}" stroke="#00000030" stroke-width="1" stroke-dasharray="2,2" fill="none"/>
-      <path d="${p85Path}" stroke="#00000030" stroke-width="1" stroke-dasharray="2,2" fill="none"/>
-      <path d="${p50Path}" stroke="var(--text-medium, #5A6B7C)" stroke-width="1.5" fill="none"/>
-      ${xLabels}
       ${yLabels}
+      <path d="${pathFor(1)}" stroke="#00000022" stroke-width="1" fill="none"/>
+      <path d="${pathFor(5)}" stroke="#00000022" stroke-width="1" fill="none"/>
+      <path d="${pathFor(2)}" stroke="#00000030" stroke-width="1" stroke-dasharray="2,2" fill="none"/>
+      <path d="${pathFor(4)}" stroke="#00000030" stroke-width="1" stroke-dasharray="2,2" fill="none"/>
+      <path d="${pathFor(3)}" stroke="var(--text-medium, #5A6B7C)" stroke-width="1.5" fill="none"/>
+      ${xLabels}
       <path d="${childPath}" stroke="var(--accent-dark, #A87A2E)" stroke-width="2" fill="none"/>
       ${childDots}
+      ${lastLbl}
     </svg>
     <div class="growth-chart-legend">
       <span><span class="lg-swatch lg-band"></span>range 3°-97° OMS</span>
       <span><span class="lg-swatch lg-median"></span>mediana</span>
       <span><span class="lg-swatch lg-child"></span>${escapeHtml(child.name)}</span>
     </div>
-    <div class="growth-chart-unit">${unit}</div>
+    <div class="growth-chart-unit">${unit}${points.length ? '' : ' · nessuna misura in questo periodo'}${beyond ? ' · le curve OMS qui arrivano a 5 anni' : ''}</div>
   </div>`;
 }
 

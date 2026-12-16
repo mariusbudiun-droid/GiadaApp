@@ -1,4 +1,4 @@
-/* KIN · Notifiche degli appuntamenti
+/* KIN · Notifiche: appuntamenti e sonno (ora di dormire, «potresti posarlo»)
    Le manda il server (lo stesso di MAGS): a mezzogiorno del giorno prima e 2 ore prima.
    Qui il telefono si iscrive e salva l'iscrizione in kin_push_subscriptions. */
 'use strict';
@@ -48,7 +48,7 @@ async function enablePush() {
       prefer: 'resolution=merge-duplicates,return=minimal'
     });
     localStorage.setItem(PUSH_OK_KEY, '1');
-    try { await reg.showNotification('Kin', { body: 'Notifiche attive ✓ Ti avviso a mezzogiorno del giorno prima e 2 ore prima di ogni appuntamento.', icon: 'icon-192.png' }); } catch (_) {}
+    try { await reg.showNotification('Kin', { body: 'Notifiche attive ✓ Ti avviso degli appuntamenti (mezzogiorno del giorno prima e 2 ore prima), quando è ora di dormire e quando potresti provare a posarlo.', icon: 'icon-192.png' }); } catch (_) {}
     toast('Notifiche attive');
   } catch (e) {
     console.warn('push', e);
@@ -59,7 +59,7 @@ async function enablePush() {
 
 function pushStatusText() {
   return {
-    on: 'Attive su questo telefono: mezzogiorno del giorno prima e 2 ore prima',
+    on: 'Attive su questo telefono: appuntamenti, ora di dormire e quando provare a posarlo',
     off: 'Non attive su questo telefono',
     denied: 'Bloccate: attivale nelle impostazioni del telefono',
     install: 'Su iPhone servono Kin aggiunta alla schermata Home (Condividi › Aggiungi a Home)',
@@ -78,7 +78,7 @@ function renderPushSettingsRow() {
   const can = st === 'off' || st === 'on';
   return `<div class="card-eyebrow eb-spaced">notifiche</div>
     <div class="set-row" ${can ? 'onclick="enablePush()"' : 'style="cursor:default"'}>
-      <div><div class="set-row-label">🔔 Appuntamenti</div><div class="set-row-sub">${escapeHtml(pushStatusText())}</div></div>
+      <div><div class="set-row-label">🔔 Appuntamenti e sonno</div><div class="set-row-sub">${escapeHtml(pushStatusText())}</div></div>
       ${st === 'off' ? '<span class="push-cta">Attiva</span>' : ''}
     </div>`;
 }

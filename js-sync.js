@@ -337,8 +337,7 @@ async function syncPullAll() {
 
     // Refresh UI
     try { if (typeof renderHome === 'function') renderHome(); } catch(_){}
-    try { if (typeof renderTracking === 'function') renderTracking(); } catch(_){}
-    try { if (typeof renderDiary === 'function') renderDiary(); } catch(_){}
+    try { if (document.getElementById('sec-salute')?.classList.contains('active') && typeof renderHealth === 'function') renderHealth(); } catch(_){}
     try { if (typeof renderSleepPageIfActive === 'function') renderSleepPageIfActive(); } catch(_){}
   } catch(e) {
     console.warn('pull', e);
