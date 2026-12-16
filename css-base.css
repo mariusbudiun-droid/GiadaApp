@@ -23,7 +23,9 @@ input, textarea, select {
 .app {
   max-width: 480px;
   margin: 0 auto;
-  padding: env(safe-area-inset-top, 12px) 16px 100px;
+  /* su iPhone (iOS 26) la fascia sotto l'ora sfoca ciò che ci passa sotto:
+     i nomi dei bambini partono più in basso, fuori da quella fascia */
+  padding: calc(env(safe-area-inset-top, 0px) + 30px) 16px 100px;
   min-height: 100vh;
 }
 
@@ -1741,3 +1743,11 @@ textarea.ev-input { resize: vertical; min-height: 60px; font-size: 15px; }
 .growth-custom { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 8px; }
 .growth-custom label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-medium); }
 .growth-custom select { flex: 1; padding: 8px; font-size: 16px; }
+
+/* fascia opaca dietro l'ora: il contenuto che scorre sotto non si vede sfocato */
+.top-shield {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 150;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  pointer-events: none;
+}
