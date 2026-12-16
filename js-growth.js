@@ -112,7 +112,41 @@ function growthPeriodsFor(child) {
   const m = childMonthsAt(child);
   return GROWTH_PERIODS.filter(p => !p.minAge || m >= p.minAge);
 }
+/* Periodo scelto a mano: da / a in mesi (0-60, le curve OMS arrivano a 5 anni) */
+let customGrowthPeriod = null;   // { from, to }
+const GROWTH_CUSTOM_STEPS = [0, 1, 2, 3, 4, 6, 9, 12, 15, 18, 21, 24, 30, 36, 42, 48, 54, 60];
+function growthMonthLabel(m) {
+  if (m < 24) return m === 1 ? '1 mese' : m + ' mesi';
+  return m % 12 === 0 ? (m / 12) + ' anni' : (m / 12).toFixed(1).replace('.', ',') + ' anni';
+}
+function setCustomGrowthPeriod(el) {
+  const box = el && el.closest('.growth-custom');
+  if (!box) return;
+  let a = Number(box.querySelector('.growth-custom-from').value);
+  let b = Number(box.querySelector('.growth-custom-to').value);
+  if (b <= a) {
+    // ho cambiato «da» oltre «a» (o viceversa): sposto l'altro estremo al passo vicino
+    if (el.classList.contains('growth-custom-from')) b = GROWTH_CUSTOM_STEPS.find(m => m > a);
+    else a = GROWTH_CUSTOM_STEPS.slice().reverse().find(m => m < b);
+  }
+  customGrowthPeriod = { from: a, to: b };
+  currentGrowthPeriod = 'custom';
+  refreshGrowthViews();
+}
+function openCustomGrowthPeriod() {
+  if (!customGrowthPeriod) {
+    const child = getActiveChild();
+    const cur = child ? growthPeriodFor(child) : { from: 0, to: 12 };
+    customGrowthPeriod = { from: cur.from, to: cur.to };
+  }
+  currentGrowthPeriod = 'custom';
+  refreshGrowthViews();
+}
+
 function growthPeriodFor(child) {
+  if (currentGrowthPeriod === 'custom' && customGrowthPeriod) {
+    return { id: 'custom', label: 'Personalizzato', from: customGrowthPeriod.from, to: customGrowthPeriod.to };
+  }
   const list = growthPeriodsFor(child);
   const chosen = list.find(p => p.id === currentGrowthPeriod);
   if (chosen) return chosen;
@@ -130,7 +164,11 @@ function renderGrowthControls(child) {
     <button class="growth-tab ${currentGrowthMeasure==='height'?'active':''}" onclick="setGrowthMeasure('height')">Altezza</button>
     <button class="growth-tab ${currentGrowthMeasure==='head'?'active':''}" onclick="setGrowthMeasure('head')">Circonferenza cranica</button>
   </div>
-  <div class="growth-period">${growthPeriodsFor(child).map(p => `<button class="${p.id === per.id ? 'active' : ''}" onclick="setGrowthPeriod('${p.id}')">${p.label}</button>`).join('')}</div>`;
+  <div class="growth-period">${growthPeriodsFor(child).map(p => `<button class="${p.id === per.id ? 'active' : ''}" onclick="setGrowthPeriod('${p.id}')">${p.label}</button>`).join('')}<button class="${per.id === 'custom' ? 'active' : ''}" onclick="openCustomGrowthPeriod()">Scegli…</button></div>
+  ${per.id === 'custom' ? `<div class="growth-custom">
+    <label>da <select class="growth-custom-from ev-input" onchange="setCustomGrowthPeriod(this)">${GROWTH_CUSTOM_STEPS.slice(0, -1).map(m => `<option value="${m}" ${m === per.from ? 'selected' : ''}>${growthMonthLabel(m)}</option>`).join('')}</select></label>
+    <label>a <select class="growth-custom-to ev-input" onchange="setCustomGrowthPeriod(this)">${GROWTH_CUSTOM_STEPS.slice(1).map(m => `<option value="${m}" ${m === per.to ? 'selected' : ''}>${growthMonthLabel(m)}</option>`).join('')}</select></label>
+  </div>` : ''}`;
 }
 function refreshGrowthViews() {
   if (typeof renderHealth === 'function') renderHealth();
@@ -205,11 +243,11 @@ function renderGrowthChartSvg(child, measureType, gender, opts) {
 
   const fs = big ? 10 : 9;
   const span = x1 - x0;
-  const stepX = span <= 6 ? 1 : span <= 12 ? 2 : span <= 24 ? 3 : 12;
+  const stepX = span <= 6 ? 1 : span <= 12 ? 2 : span <= 24 ? 3 : span <= 36 ? 6 : 12;
   let xLabels = '';
-  for (let m = x0; m <= x1 + 0.001; m += stepX) {
+  for (let m = Math.ceil(x0 / stepX) * stepX; m <= x1 + 0.001; m += stepX) {
     const x = xFor(m);
-    const lbl = stepX === 12 ? (m / 12) + 'a' : m + 'm';
+    const lbl = m >= 24 && m % 12 === 0 ? (m / 12) + 'a' : m + 'm';
     xLabels += `<line x1="${x}" y1="${padT}" x2="${x}" y2="${padT + plotH}" stroke="#00000010" stroke-width="1"/>`;
     xLabels += `<text x="${x}" y="${H - 6}" font-size="${fs}" fill="currentColor" text-anchor="middle" opacity="0.6">${lbl}</text>`;
   }
