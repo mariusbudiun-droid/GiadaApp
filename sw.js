@@ -1,6 +1,6 @@
 /* Kin - Service Worker con auto-update silenzioso */
 'use strict';
-const CACHE_VERSION = 'kin-v072';
+const CACHE_VERSION = 'kin-v073';
 const ASSETS = [
   './',
   './index.html',
