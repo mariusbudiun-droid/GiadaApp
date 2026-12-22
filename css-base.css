@@ -1802,3 +1802,5 @@ textarea.ev-input { resize: vertical; min-height: 60px; font-size: 15px; }
 .ped-em-btn.urgent b { color: var(--alert-text); }
 a.set-row { text-decoration: none; }
 .ped-wa { margin-top: 10px; }
+.ped-app { display: block; margin-top: 8px; padding: 11px; border-radius: 12px; border: 1px solid var(--border); text-align: center; text-decoration: none; font-size: 13.5px; color: var(--accent-dark); }
+.ped-app small { color: var(--text-medium); }

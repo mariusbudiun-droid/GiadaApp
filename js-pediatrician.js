@@ -1,6 +1,6 @@
 /* KIN · Pediatra
    Scheda unica per la famiglia (evento kind='pediatrician', legato al primo figlio):
-     data: { name, phone, mobile, whatsapp, address, hours: { '1': [['08:30','12:00'], ...] }, eve_pm_closed, hours_note }
+     data: { name, phone, mobile, whatsapp, address, hours: { '1': [['08:30','12:00'], ...] }, eve_pm_closed, hours_note, pediatotem }
      hours usa i giorni di Date.getDay() (0 = domenica).
    Domande per la visita, una lista per figlio (kind='ped_question'): data: { text, done }
    I contatti stanno solo nel database: il codice è pubblico.
@@ -10,6 +10,8 @@
 const PED_DAYS = [[1, 'Lunedì'], [2, 'Martedì'], [3, 'Mercoledì'], [4, 'Giovedì'], [5, 'Venerdì'], [6, 'Sabato']];
 const PED_DAY_NAMES = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
 const PED_RECENT_DAYS = 30;
+/* Non è noto un link che apra l'app direttamente: la scheda App Store mostra "Apri" se è installata */
+const PEDIATOTEM_URL = 'https://apps.apple.com/it/app/pediatotem-paziente/id1493509447';
 
 function getPediatrician() {
   return DATA.events.filter(e => e.kind === 'pediatrician').sort((a, b) => b.ts - a.ts)[0] || null;
@@ -151,6 +153,7 @@ function renderPediatricianCard(d, now) {
     </div>
     ${status ? `<div class="ped-status ${status.open ? 'open' : ''}">${escapeHtml(status.text)}</div>` : ''}
     ${actions.length ? `<div class="ped-actions">${actions.join('')}</div>` : ''}
+    ${d.pediatotem ? `<a class="ped-app" href="${PEDIATOTEM_URL}" target="_blank" rel="noopener">Prenota con Pediatotem <small>(dall'App Store, tocca Apri)</small> ›</a>` : ''}
     ${hours}
     ${status && d.eve_pm_closed ? `<div class="ped-hours-note">Nei prefestivi il pomeriggio è chiuso.</div>` : ''}
     ${d.hours_note ? `<div class="ped-hours-note">${escapeHtml(d.hours_note)}</div>` : ''}
@@ -193,6 +196,7 @@ function openPediatricianForm() {
       <div><label class="ev-label">Cellulare</label><input type="tel" id="pdMobile" class="ev-input" maxlength="30" value="${escapeAttr(d.mobile || '')}"></div>
     </div>
     <label class="vx-radio ped-wa"><input type="checkbox" id="pdWhatsapp" ${d.whatsapp ? 'checked' : ''}> Il cellulare usa WhatsApp</label>
+    <label class="vx-radio ped-wa"><input type="checkbox" id="pdTotem" ${d.pediatotem ? 'checked' : ''}> Mostra il pulsante Pediatotem</label>
     <label class="ev-label">Indirizzo</label>
     <input type="text" id="pdAddress" class="ev-input" maxlength="200" value="${escapeAttr(d.address || '')}">
     <label class="ev-label">Orari <span class="ev-hint-inline">(es. 8:30-12:00, 15:00-18:00; vuoto = chiuso)</span></label>
@@ -222,7 +226,8 @@ function savePediatrician() {
     id: existing ? existing.id : uid(), child_id: owner, kind: 'pediatrician', ts: Date.now(),
     data: {
       name, phone: val('pdPhone'), mobile: val('pdMobile'), whatsapp: !!document.getElementById('pdWhatsapp')?.checked,
-      address: val('pdAddress'), hours, eve_pm_closed: !!document.getElementById('pdEve')?.checked, hours_note: val('pdNote')
+      address: val('pdAddress'), hours, eve_pm_closed: !!document.getElementById('pdEve')?.checked, hours_note: val('pdNote'),
+      pediatotem: !!document.getElementById('pdTotem')?.checked
     }
   };
   storePedEvent(ev);
