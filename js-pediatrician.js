@@ -1,6 +1,6 @@
 /* KIN · Pediatra
    Scheda unica per la famiglia (evento kind='pediatrician', legato al primo figlio):
-     data: { name, phone, mobile, whatsapp, address, hours: { '1': [['08:30','12:00'], ...] }, hours_note }
+     data: { name, phone, mobile, whatsapp, address, hours: { '1': [['08:30','12:00'], ...] }, eve_pm_closed, hours_note }
      hours usa i giorni di Date.getDay() (0 = domenica).
    Domande per la visita, una lista per figlio (kind='ped_question'): data: { text, done }
    I contatti stanno solo nel database: il codice è pubblico.
@@ -44,20 +44,49 @@ function pedSlotsText(slots) {
   return (slots || []).map(s => s[0] + '–' + s[1]).join(', ');
 }
 
+/* Festività nazionali (GG-MM) + Pasqua e Pasquetta; il patrono non è incluso */
+const PED_HOLIDAYS = ['1-1', '6-1', '25-4', '1-5', '2-6', '15-8', '4-10', '1-11', '8-12', '25-12', '26-12'];
+
+function pedEaster(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100;
+  const h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - (c % 4)) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const n = h + l - 7 * m + 114;
+  return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
+}
+
+function pedIsHoliday(d) {
+  if (PED_HOLIDAYS.includes(d.getDate() + '-' + (d.getMonth() + 1))) return true;
+  const e = pedEaster(d.getFullYear());
+  const monday = new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1);
+  return [e, monday].some(x => x.toDateString() === d.toDateString());
+}
+
+/* Orari veri di una data: chiuso nei festivi e, se indicato, i pomeriggi prima di un festivo */
+function pedSlotsOn(ped, date) {
+  if (pedIsHoliday(date)) return [];
+  const slots = (ped.hours || {})[date.getDay()] || [];
+  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+  return ped.eve_pm_closed && pedIsHoliday(next) ? slots.filter(s => pedMinutes(s[0]) < 13 * 60) : slots;
+}
+
 /* null se gli orari non sono stati inseriti */
-function pedOpenStatus(hours, now) {
-  if (!hours || !Object.values(hours).some(s => s && s.length)) return null;
-  const day = now.getDay();
+function pedOpenStatus(ped, now) {
+  if (!Object.values(ped.hours || {}).some(s => s && s.length)) return null;
   const mins = now.getHours() * 60 + now.getMinutes();
-  const today = hours[day] || [];
+  const today = pedSlotsOn(ped, now);
   const current = today.find(s => mins >= pedMinutes(s[0]) && mins < pedMinutes(s[1]));
   if (current) return { open: true, text: 'Aperto ora · chiude alle ' + current[1] };
   const later = today.find(s => pedMinutes(s[0]) > mins);
   if (later) return { open: false, text: 'Chiuso ora · apre alle ' + later[0] };
-  for (let i = 1; i <= 7; i++) {
-    const d = (day + i) % 7;
-    const slots = hours[d] || [];
-    if (slots.length) return { open: false, text: `Chiuso ora · apre ${i === 1 ? 'domani' : PED_DAY_NAMES[d]} alle ${slots[0][0]}` };
+  for (let i = 1; i <= 14; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const slots = pedSlotsOn(ped, d);
+    if (slots.length) {
+      const when = i === 1 ? 'domani' : PED_DAY_NAMES[d.getDay()] + (i > 6 ? ' ' + fmtDateShort(d) : '');
+      return { open: false, text: `Chiuso ora · apre ${when} alle ${slots[0][0]}` };
+    }
   }
   return null;
 }
@@ -95,7 +124,7 @@ function renderPediatricianSection(child) {
 }
 
 function renderPediatricianCard(d, now) {
-  const status = pedOpenStatus(d.hours, now);
+  const status = pedOpenStatus(d, now);
   const actions = [];
   if (d.phone) actions.push(`<a class="ped-btn" href="tel:${escapeAttr(pedTel(d.phone))}"><span class="quick-ico">📞</span><span>Studio</span></a>`);
   if (d.mobile) {
@@ -123,6 +152,7 @@ function renderPediatricianCard(d, now) {
     ${status ? `<div class="ped-status ${status.open ? 'open' : ''}">${escapeHtml(status.text)}</div>` : ''}
     ${actions.length ? `<div class="ped-actions">${actions.join('')}</div>` : ''}
     ${hours}
+    ${status && d.eve_pm_closed ? `<div class="ped-hours-note">Nei prefestivi il pomeriggio è chiuso.</div>` : ''}
     ${d.hours_note ? `<div class="ped-hours-note">${escapeHtml(d.hours_note)}</div>` : ''}
   </div>`;
 }
@@ -168,6 +198,7 @@ function openPediatricianForm() {
     <label class="ev-label">Orari <span class="ev-hint-inline">(es. 8:30-12:00, 15:00-18:00; vuoto = chiuso)</span></label>
     ${PED_DAYS.map(([n, label]) => `<div class="ped-form-day"><label for="pdH${n}">${label}</label>
       <input type="text" id="pdH${n}" class="ev-input" maxlength="60" value="${escapeAttr(pedSlotsText((d.hours || {})[n]))}"></div>`).join('')}
+    <label class="vx-radio ped-wa"><input type="checkbox" id="pdEve" ${d.eve_pm_closed ? 'checked' : ''}> Nei prefestivi chiuso il pomeriggio</label>
     <label class="ev-label">Nota sugli orari (opzionale)</label>
     <input type="text" id="pdNote" class="ev-input" maxlength="200" value="${escapeAttr(d.hours_note || '')}" placeholder="es. solo su appuntamento">
     <div class="ev-actions"><button class="ev-save" onclick="savePediatrician()">Salva</button></div>
@@ -191,7 +222,7 @@ function savePediatrician() {
     id: existing ? existing.id : uid(), child_id: owner, kind: 'pediatrician', ts: Date.now(),
     data: {
       name, phone: val('pdPhone'), mobile: val('pdMobile'), whatsapp: !!document.getElementById('pdWhatsapp')?.checked,
-      address: val('pdAddress'), hours, hours_note: val('pdNote')
+      address: val('pdAddress'), hours, eve_pm_closed: !!document.getElementById('pdEve')?.checked, hours_note: val('pdNote')
     }
   };
   storePedEvent(ev);
