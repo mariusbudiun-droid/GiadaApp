@@ -153,7 +153,7 @@ function renderPediatricianCard(d, now) {
     </div>
     ${status ? `<div class="ped-status ${status.open ? 'open' : ''}">${escapeHtml(status.text)}</div>` : ''}
     ${actions.length ? `<div class="ped-actions">${actions.join('')}</div>` : ''}
-    ${d.pediatotem ? `<a class="ped-app" href="${PEDIATOTEM_URL}" target="_blank" rel="noopener">Prenota con Pediatotem <small>(dall'App Store, tocca Apri)</small> ›</a>` : ''}
+    ${d.pediatotem ? `<a class="ped-app" href="${PEDIATOTEM_URL}" target="_blank" rel="noopener">Prenota con Pediatotem <small>(via App Store)</small> ›</a>` : ''}
     ${hours}
     ${status && d.eve_pm_closed ? `<div class="ped-hours-note">Nei prefestivi il pomeriggio è chiuso.</div>` : ''}
     ${d.hours_note ? `<div class="ped-hours-note">${escapeHtml(d.hours_note)}</div>` : ''}
