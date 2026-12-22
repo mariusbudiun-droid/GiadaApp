@@ -47,7 +47,11 @@ function pedSlotsText(slots) {
 }
 
 /* Festività nazionali (GG-MM) + Pasqua e Pasquetta; il patrono non è incluso */
-const PED_HOLIDAYS = ['1-1', '6-1', '25-4', '1-5', '2-6', '15-8', '4-10', '1-11', '8-12', '25-12', '26-12'];
+const PED_HOLIDAYS = {
+  '1-1': 'Capodanno', '6-1': 'Epifania', '25-4': 'Festa della Liberazione', '1-5': 'Festa dei lavoratori',
+  '2-6': 'Festa della Repubblica', '15-8': 'Ferragosto', '4-10': 'San Francesco', '1-11': 'Ognissanti',
+  '8-12': 'Immacolata', '25-12': 'Natale', '26-12': 'Santo Stefano'
+};
 
 function pedEaster(y) {
   const a = y % 19, b = Math.floor(y / 100), c = y % 100;
@@ -58,19 +62,22 @@ function pedEaster(y) {
   return new Date(y, Math.floor(n / 31) - 1, (n % 31) + 1);
 }
 
-function pedIsHoliday(d) {
-  if (PED_HOLIDAYS.includes(d.getDate() + '-' + (d.getMonth() + 1))) return true;
+/* Nome della festività, '' se è un giorno normale */
+function pedHoliday(d) {
   const e = pedEaster(d.getFullYear());
   const monday = new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1);
-  return [e, monday].some(x => x.toDateString() === d.toDateString());
+  if (d.toDateString() === e.toDateString()) return 'Pasqua';
+  if (d.toDateString() === monday.toDateString()) return 'Pasquetta';
+  return PED_HOLIDAYS[d.getDate() + '-' + (d.getMonth() + 1)] || '';
 }
+
+function pedDayAfter(d, days) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days); }
 
 /* Orari veri di una data: chiuso nei festivi e, se indicato, i pomeriggi prima di un festivo */
 function pedSlotsOn(ped, date) {
-  if (pedIsHoliday(date)) return [];
+  if (pedHoliday(date)) return [];
   const slots = (ped.hours || {})[date.getDay()] || [];
-  const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
-  return ped.eve_pm_closed && pedIsHoliday(next) ? slots.filter(s => pedMinutes(s[0]) < 13 * 60) : slots;
+  return ped.eve_pm_closed && pedHoliday(pedDayAfter(date, 1)) ? slots.filter(s => pedMinutes(s[0]) < 13 * 60) : slots;
 }
 
 /* null se gli orari non sono stati inseriti */
@@ -83,7 +90,7 @@ function pedOpenStatus(ped, now) {
   const later = today.find(s => pedMinutes(s[0]) > mins);
   if (later) return { open: false, text: 'Chiuso ora · apre alle ' + later[0] };
   for (let i = 1; i <= 14; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const d = pedDayAfter(now, i);
     const slots = pedSlotsOn(ped, d);
     if (slots.length) {
       const when = i === 1 ? 'domani' : PED_DAY_NAMES[d.getDay()] + (i > 6 ? ' ' + fmtDateShort(d) : '');
@@ -91,6 +98,21 @@ function pedOpenStatus(ped, now) {
     }
   }
   return null;
+}
+
+/* Avvisi per oggi e domani quando un festivo o un prefestivo cambia gli orari soliti */
+function pedClosureNotices(ped, now) {
+  const notices = [];
+  [['Oggi', now], ['Domani', pedDayAfter(now, 1)]].forEach(([label, date]) => {
+    const holiday = pedHoliday(date);
+    if (holiday) { notices.push(`${label} chiuso: ${holiday}`); return; }
+    const usual = (ped.hours || {})[date.getDay()] || [];
+    const actual = pedSlotsOn(ped, date);
+    if (actual.length === usual.length) return;
+    const eve = `prefestivo (${pedHoliday(pedDayAfter(date, 1))})`;
+    notices.push(actual.length ? `${label} chiuso il pomeriggio: ${eve}` : `${label} chiuso: ${eve}`);
+  });
+  return notices;
 }
 
 /* ---------- SCHEDA ---------- */
@@ -140,7 +162,7 @@ function renderPediatricianCard(d, now) {
   const today = now.getDay();
   const hours = status
     ? `<div class="ped-hours">${PED_DAYS.map(([n, label]) => `<div class="ped-hours-row ${n === today ? 'today' : ''}">
-        <span>${label}</span><span>${escapeHtml(pedSlotsText((d.hours || {})[n]) || 'chiuso')}</span></div>`).join('')}</div>`
+        <span>${label}</span><span>${escapeHtml(n === today ? pedSlotsText(pedSlotsOn(d, now)) || 'oggi chiuso' : pedSlotsText((d.hours || {})[n]) || 'chiuso')}</span></div>`).join('')}</div>`
     : `<button class="ped-hours-missing" onclick="openPediatricianForm()">Orari da inserire ›</button>`;
 
   return `<div class="ped-card">
@@ -152,6 +174,7 @@ function renderPediatricianCard(d, now) {
       <button class="ped-edit" onclick="openPediatricianForm()">Modifica</button>
     </div>
     ${status ? `<div class="ped-status ${status.open ? 'open' : ''}">${escapeHtml(status.text)}</div>` : ''}
+    ${status ? pedClosureNotices(d, now).map(t => `<div class="ped-closure">⚠️ ${escapeHtml(t)}</div>`).join('') : ''}
     ${actions.length ? `<div class="ped-actions">${actions.join('')}</div>` : ''}
     ${d.pediatotem ? `<a class="ped-app" href="${PEDIATOTEM_URL}" target="_blank" rel="noopener">Prenota con Pediatotem <small>(via App Store)</small> ›</a>` : ''}
     ${hours}
