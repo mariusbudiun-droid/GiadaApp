@@ -1751,3 +1751,57 @@ textarea.ev-input { resize: vertical; min-height: 60px; font-size: 15px; }
   background: var(--bg);
   pointer-events: none;
 }
+
+/* ============== PEDIATRA (dentro Salute) ============== */
+.ped-card, .ped-q-card, .ped-sum {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: 16px; margin-bottom: 8px;
+}
+.ped-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ped-name { font-family: var(--serif); font-size: 20px; font-weight: 600; color: var(--text-dark); line-height: 1.25; }
+.ped-address { font-size: 13px; color: var(--text-medium); margin-top: 4px; }
+.ped-edit { background: none; border: none; color: var(--accent-dark); font-size: 13px; padding: 4px 0; }
+.ped-status {
+  display: inline-block; margin-top: 10px; padding: 5px 12px; border-radius: 14px;
+  background: var(--paper); color: var(--text-medium); font-size: 13px; font-weight: 600;
+}
+.ped-status.open { background: var(--accent-soft); color: var(--accent-dark); }
+.ped-actions { display: flex; gap: 8px; margin-top: 14px; }
+.ped-btn {
+  flex: 1; min-width: 0; min-height: 68px; padding: 10px 2px; border-radius: 14px;
+  background: var(--paper); border: 1px solid var(--border); color: var(--text-dark);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  font-size: 12px; text-decoration: none;
+}
+.ped-btn:active, .ped-em-btn:active { transform: scale(0.97); }
+.ped-hours { margin-top: 14px; }
+.ped-hours-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 8px; font-size: 13.5px; color: var(--text-medium); border-radius: 8px; }
+.ped-hours-row.today { background: var(--accent-soft); color: var(--text-dark); font-weight: 600; }
+.ped-hours-missing {
+  width: 100%; margin-top: 14px; padding: 12px; border-radius: 12px; text-align: center;
+  background: transparent; border: 1px dashed var(--accent); color: var(--accent-dark); font-size: 14px;
+}
+.ped-hours-note { font-size: 12px; font-style: italic; color: var(--text-medium); margin: 8px 8px 0; }
+.ped-form-day { display: grid; grid-template-columns: 92px 1fr; align-items: center; margin-bottom: 6px; font-size: 14px; color: var(--text-medium); }
+.ped-q-card { padding: 4px 14px; }
+.ped-q { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.ped-q:last-child { border-bottom: none; }
+.ped-q-check { flex-shrink: 0; width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 2px solid var(--accent); background: transparent; color: #fff; font-size: 14px; }
+.ped-q.done .ped-q-check { background: var(--accent); }
+.ped-q-text { flex: 1; min-width: 0; background: none; border: none; padding: 0; text-align: left; font-size: 15px; line-height: 1.35; color: var(--text-dark); overflow-wrap: anywhere; }
+.ped-q.done .ped-q-text { color: var(--text-light); text-decoration: line-through; }
+.ped-sum-title { font-family: var(--serif); font-size: 16px; font-weight: 600; color: var(--text-dark); margin-bottom: 8px; }
+.ped-sum-row { display: grid; grid-template-columns: 1fr 1.3fr auto; gap: 10px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--border); font-size: 14px; color: var(--text-medium); }
+.ped-sum-row b { color: var(--text-dark); overflow-wrap: anywhere; }
+.ped-sum-row small, .ped-sum-foot { font-size: 12px; color: var(--text-medium); }
+.ped-sum-foot { margin-top: 8px; font-style: italic; }
+.ped-emergency { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ped-em-btn { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 14px; text-align: center; text-decoration: none; color: var(--text-medium); font-size: 12px; line-height: 1.4; }
+.ped-em-btn b { display: block; font-size: 20px; color: var(--text-dark); margin-bottom: 4px; }
+.ped-em-btn.urgent { background: var(--alert-bg); color: var(--alert-text); }
+.ped-em-btn.urgent b { color: var(--alert-text); }
+a.set-row { text-decoration: none; }
+.ped-wa { margin-top: 10px; }
+.ped-app { display: block; margin-top: 8px; padding: 11px; border-radius: 12px; border: 1px solid var(--border); text-align: center; text-decoration: none; font-size: 13.5px; color: var(--accent-dark); }
+.ped-app small { color: var(--text-medium); }
+.ped-closure { margin-top: 8px; padding: 9px 12px; border-radius: 12px; background: var(--alert-bg); color: var(--alert-text); font-size: 13.5px; font-weight: 600; }

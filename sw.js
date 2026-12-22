@@ -1,6 +1,6 @@
 /* Kin - Service Worker con auto-update silenzioso */
 'use strict';
-const CACHE_VERSION = 'kin-v073';
+const CACHE_VERSION = 'kin-v080';
 const ASSETS = [
   './',
   './index.html',
@@ -27,6 +27,7 @@ const ASSETS = [
   './js-home.js',
   './js-notify.js',
   './js-pdfexport.js',
+  './js-pediatrician.js',
   './js-phases.js',
   './js-photos.js',
   './js-settings.js',

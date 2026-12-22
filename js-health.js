@@ -3,7 +3,7 @@
    ========================================================= */
 'use strict';
 
-let currentHealthTab = 'crescita'; // 'crescita' | 'vaccini' | 'denti' | 'primevolte' | 'appuntamenti' | 'registro'
+let currentHealthTab = 'crescita'; // 'crescita' | 'pediatra' | 'vaccini' | 'denti' | 'primevolte' | 'appuntamenti' | 'registro'
 
 function renderHealth() {
   const c = document.getElementById('healthContent');
@@ -22,6 +22,7 @@ function renderHealth() {
   const tabBtn = (id, label) => `<button class="health-tab ${currentHealthTab === id ? 'active' : ''}" onclick="setHealthTab('${id}')">${label}</button>`;
   html += `<div class="health-tabs">
     ${tabBtn('crescita', 'Crescita')}
+    ${tabBtn('pediatra', 'Pediatra')}
     ${tabBtn('vaccini', 'Vaccini')}
     ${tabBtn('denti', 'Denti')}
     ${tabBtn('primevolte', 'Prime volte')}
@@ -33,6 +34,7 @@ function renderHealth() {
   else if (currentHealthTab === 'crescita') html += renderGrowthSection(child);
   else if (currentHealthTab === 'denti') html += renderTeethSection(child);
   else if (currentHealthTab === 'primevolte') html += renderFirstsSection(child);
+  else if (currentHealthTab === 'pediatra') html += renderPediatricianSection(child);
   else if (currentHealthTab === 'appuntamenti') html += renderAppointmentsSection(child);
   else html += renderMedsSection(child);
 
@@ -338,7 +340,8 @@ function renderAppointmentCard(a) {
   </div>`;
 }
 
-function openAppointmentForm(evId) {
+/* preset: { title, location } per un appuntamento nuovo già compilato */
+function openAppointmentForm(evId, preset) {
   let existing = null;
   if (evId) existing = DATA.events.find(e => e.id === evId);
   const child = (existing && getChild(existing.child_id)) || getActiveChild();
@@ -353,13 +356,13 @@ function openAppointmentForm(evId) {
 
   const html = `<div class="ev-form">
     <label class="ev-label">Titolo</label>
-    <input type="text" id="apTitle" class="ev-input" maxlength="120" value="${escapeAttr(existing?.data?.title || '')}" placeholder="es. Bilancio di salute 6 mesi">
+    <input type="text" id="apTitle" class="ev-input" maxlength="120" value="${escapeAttr(existing?.data?.title || preset?.title || '')}" placeholder="es. Bilancio di salute 6 mesi">
     <div class="ev-form-row two">
       <div><label class="ev-label">Data</label><input type="date" id="apDate" class="ev-input" value="${dateStr}"></div>
       <div><label class="ev-label">Ora</label><input type="time" id="apTime" class="ev-input" value="${timeStr}"></div>
     </div>
     <label class="ev-label">Luogo (opzionale)</label>
-    <input type="text" id="apLoc" class="ev-input" maxlength="200" value="${escapeAttr(existing?.data?.location || '')}">
+    <input type="text" id="apLoc" class="ev-input" maxlength="200" value="${escapeAttr(existing?.data?.location || preset?.location || '')}">
     <label class="ev-label">Nota (opzionale)</label>
     <textarea id="apNote" class="ev-input" rows="2" maxlength="500">${escapeHtml(existing?.note || '')}</textarea>
     <div class="ev-actions">
