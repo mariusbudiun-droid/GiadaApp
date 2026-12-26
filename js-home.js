@@ -104,15 +104,17 @@ function renderHome() {
   // IN QUESTO PERIODO — tappe da spuntare + schede per età
   const currentPhases = (typeof getCurrentPhases === 'function')
     ? getCurrentPhases(child).filter(p => typeof phaseDismissed !== 'function' || !phaseDismissed(child.id, p.id))
+      .filter(p => !HARD_REPLACED.includes(p.id))
     : [];
   const ms = (typeof renderMilestonesHome === 'function') ? renderMilestonesHome(child) : '';
   html += `<div class="card-eyebrow eb-spaced">in questo periodo</div>`;
-  if (ms) html += `<div class="ms-card">${ms}</div>`;
+  const hard = renderHardPhasesHome(child);
+  if (ms || hard) html += `<div class="ms-card">${ms}${hard}</div>`;
   if (currentPhases.length > 0) {
     html += `<div class="phase-list-wrap">`;
     currentPhases.forEach(p => { html += renderPhaseTeaser(p, true); });
     html += `</div>`;
-  } else if (!ms) {
+  } else if (!ms && !hard) {
     html += `<div class="empty-card"><div class="empty-text">Per questa età non ci sono altre schede: le tappe sono tutte segnate.</div></div>`;
   }
 
