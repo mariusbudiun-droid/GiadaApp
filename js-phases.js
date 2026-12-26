@@ -131,7 +131,7 @@ const PHASES = [
       'Saluta sempre prima di andartene, anche se piange: sparire di nascosto peggiora l\'ansia nel tempo.',
       'Dai spazio sicuro per esplorare e gattonare, anche se significa qualche caduta controllata.'
     ],
-    duration: 'L\'ansia da separazione è più intensa tra 8 e 14 mesi e in genere si attenua entro i 2 anni.',
+    duration: 'L\'ansia da separazione è più intensa tra 10 e 18 mesi e in genere si attenua entro i 2 anni.',
     activities: [
       'Gioco del nascondino con un oggetto sotto un panno: costruisce fiducia che le cose (e tu) tornano.',
       'Metti un giocattolo appena fuori portata per incoraggiarlo a spostarsi verso di esso.',
